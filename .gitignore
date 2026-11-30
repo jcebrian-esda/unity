@@ -1,0 +1,31 @@
+# Unity regenera todo esto. Library son 2,1 GB de cache de importacion.
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]serSettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# Proyectos de IDE, que se regeneran solos
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.user
+*.booproj
+*.pidb
+*.svd
+.vs/
+.idea/
+
+# Sistema
+.DS_Store
+*.stackdump
+
+# Los renders salen de aqui pero viven en el repositorio del juego, ya
+# convertidos a WebP. Versionarlos dos veces seria duplicarlos.
+/Renders/
+/.vscode/
