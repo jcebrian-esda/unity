@@ -190,7 +190,13 @@ public static class GRA2_Planos
             foreach (int x in new[] { 0, 4 })
             {
                 Poner(SUELO, "Suelo_" + x + "_" + z, new Vector3(x, 0, z), 0, raiz);
-                Poner(TECHO, "Techo_" + x + "_" + z, new Vector3(x, 3, z), 180, raiz);
+                // 180 sobre X, no sobre Y: un plano horizontal girado sobre su
+                // eje vertical sigue mirando hacia arriba, y desde dentro se ve
+                // su cara trasera, que no se dibuja. El techo llevaba desde el
+                // principio sin existir, y el tercio superior negro de los
+                // planos era la nada. Los plafones iluminaban un agujero.
+                Poner(TECHO, "Techo_" + x + "_" + z, new Vector3(x, 3, z), 0, raiz)
+                    .transform.rotation = Quaternion.Euler(180f, 0f, 0f);
             }
         for (int z = 0; z <= 8; z += 4)
         {
@@ -209,7 +215,8 @@ public static class GRA2_Planos
         foreach (int z in new[] { 12, 16 })
         {
             Poner(SUELO, "SueloMas_" + z, new Vector3(4, 0, z), 0, raiz);
-            Poner(TECHO, "TechoMas_" + z, new Vector3(4, 3, z), 180, raiz);
+            Poner(TECHO, "TechoMas_" + z, new Vector3(4, 3, z), 0, raiz)
+                .transform.rotation = Quaternion.Euler(180f, 0f, 0f);
             Poner(M_IZQ, "MuroMasIzq_" + z, new Vector3(4, 0, z), 180, raiz);
             Poner(M_DER, "MuroMasDer_" + z, new Vector3(4, 0, z), 0, raiz);
         }
