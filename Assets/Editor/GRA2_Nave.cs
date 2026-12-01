@@ -46,9 +46,22 @@ public static class GRA2_Nave
 
     // Cada modulo ocupa tres celdas de suelo y su pasillo de salida otras dos.
     const int CELDA = 4;
-    const int LARGO_MODULO = 3;     // celdas
+    // Las salas crecen de 2x3 celdas a 3x4, o sea de 96 a 192 metros
+    // cuadrados. Jorge, despues de jugarlo: "tal vez haciendo la sala con mas
+    // metros cuadrados, dejar espacio para que el jugador se mueva".
+    //
+    // No es capricho: con 8 metros de ancho no hay esquinas desde las que
+    // mirar la sala, solo sitios mas o menos adelantados mirando en la misma
+    // direccion, que es exactamente lo que no funcionaba de los dos puestos.
+    const int COLUMNAS = 3;
+    const int LARGO_MODULO = 4;     // celdas
     const int LARGO_PASILLO = 2;    // celdas
     const int PASO = (LARGO_MODULO + LARGO_PASILLO) * CELDA;   // 20
+
+    // La columna por la que se pasa de un modulo al siguiente: la del medio,
+    // para que la puerta quede centrada en una sala de tres columnas.
+    const int COL_PASO = 1;
+    const int X_PASO = COL_PASO * CELDA;
 
     public static int ZModulo(int i) => i * PASO;                       // z del inicio
     public static int ZPasillo(int i) => ZModulo(i) + LARGO_MODULO * CELDA;
@@ -86,16 +99,18 @@ public static class GRA2_Nave
     // "capsulas4" no son decoracion, son objetos que el jugador pulsa.
     static void Tramo(Transform padre, int z, string etq, string ventanaDer, string ventanaIzq)
     {
-        foreach (int x in new[] { 0, CELDA })
+        for (int c = 0; c < COLUMNAS; c++)
         {
+            int x = c * CELDA;
             Poner(SUELO, $"Suelo_{etq}_{x}_{z}", new Vector3(x, 0, z), 0, padre);
             PonerTecho(TECHO, $"Techo_{etq}_{x}_{z}", new Vector3(x, 3, z), padre);
         }
+        int xDer = (COLUMNAS - 1) * CELDA;
         bool vi = ventanaIzq != null, vd = ventanaDer != null;
         Poner(vi ? VENTANA : M_IZQ, vi ? ventanaIzq : $"MuroIzq_{etq}_{z}", new Vector3(0, 0, z), 180, padre);
-        Poner(vd ? M_VENT : M_DER, vd ? ventanaDer : $"MuroDer_{etq}_{z}", new Vector3(CELDA, 0, z), 0, padre);
+        Poner(vd ? M_VENT : M_DER, vd ? ventanaDer : $"MuroDer_{etq}_{z}", new Vector3(xDer, 0, z), 0, padre);
         Poner(ZOCALO, $"ZocIzq_{etq}_{z}", new Vector3(0, 0, z), 180, padre);
-        Poner(ZOCALO, $"ZocDer_{etq}_{z}", new Vector3(CELDA, 0, z), 0, padre);
+        Poner(ZOCALO, $"ZocDer_{etq}_{z}", new Vector3(xDer, 0, z), 0, padre);
     }
 
     // --- la puerta ---
@@ -143,10 +158,10 @@ public static class GRA2_Nave
         for (int k = 0; k < LARGO_PASILLO; k++)
         {
             int zz = z + k * CELDA;
-            Poner(SUELO, $"SueloPas_{n}_{zz}", new Vector3(CELDA, 0, zz), 0, padre);
-            PonerTecho(TECHO, $"TechoPas_{n}_{zz}", new Vector3(CELDA, 3, zz), padre);
-            Poner(M_IZQ, $"MuroPasIzq_{n}_{zz}", new Vector3(CELDA, 0, zz), 180, padre);
-            Poner(M_DER, $"MuroPasDer_{n}_{zz}", new Vector3(CELDA, 0, zz), 0, padre);
+            Poner(SUELO, $"SueloPas_{n}_{zz}", new Vector3(X_PASO, 0, zz), 0, padre);
+            PonerTecho(TECHO, $"TechoPas_{n}_{zz}", new Vector3(X_PASO, 3, zz), padre);
+            Poner(M_IZQ, $"MuroPasIzq_{n}_{zz}", new Vector3(X_PASO, 0, zz), 180, padre);
+            Poner(M_DER, $"MuroPasDer_{n}_{zz}", new Vector3(X_PASO, 0, zz), 0, padre);
         }
     }
 
@@ -195,9 +210,19 @@ public static class GRA2_Nave
                 int z0 = ZModulo(m);
                 if (z >= z0 && z <= z0 + (LARGO_MODULO - 1) * CELDA) { enPasillo = false; break; }
             }
-            GRA2_Planos.Luz("Plafon_" + z, LightType.Point,
-                new Vector3(enPasillo ? CELDA : 2f, 2.86f, z), Vector3.zero,
-                new Color(0.62f, 0.78f, 0.94f), 2.0f, 5.2f, 30f, false, raiz);
+            // Una fila de plafones bastaba cuando la sala tenia dos columnas.
+            // Con tres columnas la sala mide doce metros de ancho y una sola
+            // fila dejaba las esquinas a oscuras: desde los puestos nuevos se
+            // veia medio cuadro negro. Ahora va uno por celda.
+            if (enPasillo)
+                GRA2_Planos.Luz("Plafon_" + z, LightType.Point,
+                    new Vector3(X_PASO, 2.86f, z), Vector3.zero,
+                    new Color(0.62f, 0.78f, 0.94f), 2.0f, 5.2f, 30f, false, raiz);
+            else
+                for (int c = 0; c < COLUMNAS; c++)
+                    GRA2_Planos.Luz($"Plafon_{z}_{c}", LightType.Point,
+                        new Vector3(c * CELDA, 2.86f, z), Vector3.zero,
+                        new Color(0.62f, 0.78f, 0.94f), 2.0f, 5.2f, 30f, false, raiz);
         }
 
         // La clave de cada modulo es la que ya estaba medida sobre sus renders,
@@ -205,13 +230,17 @@ public static class GRA2_Nave
         // cambian en GRA2_Planos y aqui llegan solos.
         for (int m = 0; m < planes.Length; m++)
         {
-            var dz = new Vector3(0, 0, ZModulo(m));
+            // Los objetos se centraron en la sala grande con este mismo
+            // desplazamiento; la luz principal va con ellos o deja de serlo.
+            var dz = new Vector3(CELDA, 0, ZModulo(m) + CELDA / 2);
             GRA2_Planos.Luz($"Clave_M{m + 1}", LightType.Spot,
                 planes[m].clavePos + dz, planes[m].claveGiro,
                 new Color(0.38f, 0.80f, 0.92f), 5.6f, 13f, 66f, true, raiz);
             if (planes[m].alarma)
+                // La alarma va en la pared, asi que no lleva el desplazamiento
+                // de los objetos: solo baja a su modulo.
                 GRA2_Planos.Luz($"Alarma_M{m + 1}", LightType.Point,
-                    new Vector3(-1.2f, 2.35f, 6) + dz, Vector3.zero,
+                    new Vector3(-1.2f, 2.35f, 6 + ZModulo(m)), Vector3.zero,
                     new Color(0.96f, 0.60f, 0.14f), 1.1f, 4.2f, 30f, false, raiz);
         }
 
@@ -232,6 +261,8 @@ public static class GRA2_Nave
     [MenuItem("GRA2/Nave/1 Montar la nave entera")]
     public static void Montar()
     {
+        // La nave cambia, los puestos se vuelven a buscar.
+        OlvidarPuestos();
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         var raiz = new GameObject("Nave").transform;
 
@@ -259,8 +290,8 @@ public static class GRA2_Nave
             // esta el pasillo del que se viene.
             if (m == 0)
             {
-                Poner(M_PLANO, "MuroProa_0", new Vector3(0, 0, z0), 90, mod);
-                Poner(M_PLANO, "MuroProa_1", new Vector3(CELDA, 0, z0), 90, mod);
+                for (int c = 0; c < COLUMNAS; c++)
+                    Poner(M_PLANO, $"MuroProa_{c}", new Vector3(c * CELDA, 0, z0), 90, mod);
             }
             // Muro de fondo a la izquierda: el paso sigue por la derecha.
             //
@@ -272,7 +303,12 @@ public static class GRA2_Nave
             // probo con la lisa (M_PLANO) y salio peor: las paredes del kit
             // estan abocinadas, asi que puesta de traves se inclina hacia la
             // camara y se lee como un panel cayendose en medio de la sala.
-            Poner(M_IZQ, $"MuroFondo_M{m + 1}", new Vector3(0, 0, z0 + (LARGO_MODULO - 1) * CELDA), -90, mod);
+            // El fondo se cierra en todas las columnas menos la del paso, que
+            // es la del medio: por ahi sigue el pasillo.
+            for (int c = 0; c < COLUMNAS; c++)
+                if (c != COL_PASO)
+                    Poner(M_IZQ, $"MuroFondo_M{m + 1}_{c}",
+                          new Vector3(c * CELDA, 0, z0 + (LARGO_MODULO - 1) * CELDA), -90, mod);
 
             if (m < 3)
             {
@@ -286,16 +322,16 @@ public static class GRA2_Nave
                 // dentro de la sala, inclinado, como un panel cayendose.
                 // El marco lleva el id del guion ("puerta1"...), porque ese
                 // nombre es el identificador del punto interactuable.
-                Poner(VANO, plan.puertaId ?? $"Vano_{m + 1}", new Vector3(CELDA, 0, zp - 2), 0, pas);
-                PonerPuerta(m + 1, CELDA, zp - 2, pas);
+                Poner(VANO, plan.puertaId ?? $"Vano_{m + 1}", new Vector3(X_PASO, 0, zp - 2), 0, pas);
+                PonerPuerta(m + 1, X_PASO, zp - 2, pas);
                 Pasillo(pas, zp, m + 1);
             }
             else
             {
                 // El ultimo modulo se cierra: de aqui no se sale.
                 int zf = z0 + (LARGO_MODULO - 1) * CELDA;
-                Poner(M_IZQ, "MuroPopa_0", new Vector3(0, 0, zf), -90, mod);
-                Poner(M_IZQ, "MuroPopa_1", new Vector3(CELDA, 0, zf), -90, mod);
+                for (int c = 0; c < COLUMNAS; c++)
+                    Poner(M_IZQ, $"MuroPopa_{c}", new Vector3(c * CELDA, 0, zf), -90, mod);
             }
         }
 
@@ -312,7 +348,11 @@ public static class GRA2_Nave
             // acabarian apilados en el primero. Creado el contenido con el
             // padre en cero, moverlo se lleva a los hijos con el.
             planes[m].contenido(hueco);
-            hueco.localPosition = new Vector3(0, 0, ZModulo(m));
+            // Centrados en la sala nueva. Los props estan escritos para una
+            // sala de 2x3 celdas, asi que en una de 3x4 quedarian pegados a
+            // la esquina de proa izquierda. Desplazando el grupo entero se
+            // conserva su composicion sin tocar ni una coordenada.
+            hueco.localPosition = new Vector3(CELDA, 0, ZModulo(m) + CELDA / 2);
         }
 
         Iluminar(planes);
@@ -446,16 +486,206 @@ public static class GRA2_Nave
     // avisa de cada objeto que se le sale del cuadro.
     public struct Puesto { public Vector3 pos; public Vector3 giro; }
 
+    // TRES puestos, y desde angulos distintos, no desde el mismo angulo en
+    // sitios distintos.
+    //
+    // Los dos primeros estaban los dos cerca de proa mirando hacia popa,
+    // separados dos metros: la sala se veia igual, solo que un poco mas
+    // adelantada. Jorge: "son todas desde una misma perspectiva en diferente
+    // posicion, y esto no suma experiencia de juego".
+    //
+    // Ahora: la entrada, la esquina de popa a la derecha mirando hacia atras,
+    // y la pared izquierda mirando de lado. Tres vistas que no se parecen.
+    // Esto solo es posible con la sala de 3x4 celdas: en una de 2x3 no hay
+    // esquinas desde las que mirar, solo un pasillo.
+    //
+    // La condicion dura: desde los tres tiene que verse TODO. Lo comprueba el
+    // menu 5 objeto por objeto, porque un objeto fuera de cuadro desde un
+    // puesto no se puede pulsar y la sala se vuelve una trampa.
+    // Los puestos NO se escriben a mano: se calculan desde la caja que ocupan
+    // los objetos del modulo.
+    //
+    // Primero los puse a ojo, tres poses bonitas por modulo, y la comprobacion
+    // encontro que en varios no se veia la mitad de los objetos. Ajustar doce
+    // poses a mano hasta que cuadren es trabajo que hay que repetir entero
+    // cada vez que se mueve un prop, y nadie se acuerda de repetirlo.
+    //
+    // Calculado: se mira donde estan de verdad los objetos, se toma su centro
+    // y su radio, y se colocan tres camaras alrededor a la distancia desde la
+    // que caben todos, cada una mirando al centro. Los angulos son distintos
+    // de verdad (frente, costado y espalda), que es lo que Jorge pedia: no el
+    // mismo encuadre movido dos metros.
+    //
+    // Si no caben dentro de la sala, se arriman a la pared. La comprobacion
+    // sigue existiendo porque un calculo tambien puede fallar.
+    static readonly float[] ANGULOS = { -28f, 62f, 196f };
+
+    // Donde se planta el jugador dentro de una sala.
+    //
+    // Escrito a mano era una lista de poses que se quedaba vieja cada vez que
+    // se movia un prop. Calculado con tres angulos fijos alrededor del centro
+    // tampoco servia: los tres encuadres salian parecidos y, en el modulo 4,
+    // ninguna rotacion del trio llegaba a ver la ventanilla de criogenizacion,
+    // porque esta en la pared izquierda y el puesto quedaba pegado a ella.
+    //
+    // Lo que hay ahora es una busqueda. Se recorre la sala en rejilla, con la
+    // camara girando, se guardan las poses desde las que se ve TODO lo
+    // interactuable, y de esas se eligen tres lo mas separadas posible entre
+    // si, en sitio y en direccion. Eso es lo que pedia Jorge: distintos
+    // angulos desde distintas esquinas, no el mismo plano movido dos metros.
+    // Y si manana se mueve un objeto, la busqueda se recoloca sola.
+    static readonly Dictionary<int, Puesto[]> cachePuestos = new Dictionary<int, Puesto[]>();
+    public static void OlvidarPuestos() { cachePuestos.Clear(); }
+
+    const float ALTURA_OJOS = 1.62f;
+    const int PUESTOS_POR_SALA = 3;
+
     public static Puesto[] Puestos(GRA2_Planos.Plano p, int modulo)
     {
-        var dz = new Vector3(0, 0, ZModulo(modulo));
-        return new[]
+        if (cachePuestos.TryGetValue(modulo, out var guardado)) return guardado;
+        var elegidos = Buscar(p, modulo);
+        cachePuestos[modulo] = elegidos;
+        return elegidos;
+    }
+
+    static Puesto[] Buscar(GRA2_Planos.Plano p, int modulo)
+    {
+        var cam = Camera.main;
+        var dianas = DianasDe(p, modulo);
+        if (cam == null || dianas.Count == 0) return PuestosCon(p, modulo, 0);
+
+        var cajas = dianas.ConvertAll(g => GRA2_Planos.Caja(g));
+        var antesP = cam.transform.position; var antesR = cam.transform.rotation;
+        float z0 = ZModulo(modulo);
+        float xMin = -1.0f, xMax = (COLUMNAS - 1) * CELDA + 1.0f;
+        float zMin = z0 - 1.0f, zMax = z0 + (LARGO_MODULO - 1) * CELDA + 1.0f;
+
+        var validas = new List<Puesto>();
+        for (float x = xMin; x <= xMax + 0.01f; x += 1.0f)
+        for (float z = zMin; z <= zMax + 0.01f; z += 1.0f)
         {
-            new Puesto { pos = p.camPos + dz, giro = p.camGiro },
-            new Puesto {
-                pos = p.camPos + dz + new Vector3(2.4f, 0.06f, 1.6f),
-                giro = p.camGiro + new Vector3(0, -13f, 0) },
-        };
+            // Ni dentro de un mueble ni pegado a el.
+            bool choca = false;
+            foreach (var c in cajas)
+            {
+                var d = c; d.Expand(1.2f);
+                if (d.Contains(new Vector3(x, ALTURA_OJOS, z))) { choca = true; break; }
+            }
+            if (choca) continue;
+
+            for (int yaw = 0; yaw < 360; yaw += 10)
+            {
+                cam.transform.position = new Vector3(x, ALTURA_OJOS, z);
+                cam.transform.rotation = Quaternion.Euler(3f, yaw, 0);
+                bool todo = true;
+                foreach (var g in dianas)
+                    if (GRA2_Planos.Punto(cam, g, g.name, "x", false) == null) { todo = false; break; }
+                if (todo)
+                    validas.Add(new Puesto { pos = new Vector3(x, ALTURA_OJOS, z),
+                                             giro = new Vector3(3f, yaw, 0) });
+            }
+        }
+        cam.transform.position = antesP; cam.transform.rotation = antesR;
+        if (validas.Count < PUESTOS_POR_SALA) return PuestosCon(p, modulo, 0);
+
+        // De todas las validas, las tres mas separadas: se empieza por la mas
+        // alejada del centro de la sala (una esquina) y cada siguiente es la
+        // que mas lejos queda de las ya elegidas.
+        var centroSala = new Vector3((xMin + xMax) * 0.5f, ALTURA_OJOS, (zMin + zMax) * 0.5f);
+        var elegidos = new List<Puesto>();
+        int semilla = 0; float lejos = -1f;
+        for (int i = 0; i < validas.Count; i++)
+        {
+            float d = Vector3.Distance(validas[i].pos, centroSala);
+            if (d > lejos) { lejos = d; semilla = i; }
+        }
+        elegidos.Add(validas[semilla]);
+        while (elegidos.Count < PUESTOS_POR_SALA)
+        {
+            int mejor = 0; float mejorD = -1f;
+            for (int i = 0; i < validas.Count; i++)
+            {
+                float minD = float.MaxValue;
+                foreach (var e in elegidos) minD = Mathf.Min(minD, Separacion(validas[i], e));
+                if (minD > mejorD) { mejorD = minD; mejor = i; }
+            }
+            elegidos.Add(validas[mejor]);
+        }
+        return elegidos.ToArray();
+    }
+
+    // Lo distintos que son dos puestos: los metros que los separan mas el
+    // giro entre ellos, para que no se elijan dos encuadres casi iguales
+    // solo porque esten en extremos opuestos mirando igual.
+    static float Separacion(Puesto a, Puesto b)
+    {
+        float giro = Mathf.Abs(Mathf.DeltaAngle(a.giro.y, b.giro.y));
+        return Vector3.Distance(a.pos, b.pos) + giro * 0.06f;
+    }
+
+    static List<GameObject> DianasDe(GRA2_Planos.Plano p, int modulo)
+    {
+        var dianas = new List<GameObject>();
+        var objetos = GameObject.Find($"Objetos_M{modulo + 1}");
+        if (objetos != null)
+            foreach (Transform h in objetos.transform)
+                if (h.name.Length > 0 && char.IsLower(h.name[0])) dianas.Add(h.gameObject);
+        foreach (var extra in new[] { p.ventanaDer, p.ventanaIzq, p.puertaId })
+            if (extra != null) { var g = GameObject.Find(extra); if (g != null) dianas.Add(g); }
+        return dianas;
+    }
+
+    static Puesto[] PuestosCon(GRA2_Planos.Plano p, int modulo, float giroExtra)
+    {
+        float z0 = ZModulo(modulo);
+        var caja = CajaDeObjetos(modulo);
+        var centro = caja.center;
+        // El radio en planta: lo que hay que abarcar de ancho.
+        float radio = Mathf.Max(caja.extents.x, caja.extents.z, 1.5f);
+        float d = radio / Mathf.Tan(48f * 0.5f * Mathf.Deg2Rad) * 1.25f;
+
+        // Limites de la sala, con medio metro de margen para no empotrar la
+        // camara en la pared.
+        float xMin = -1.6f, xMax = (COLUMNAS - 1) * CELDA + 1.6f;
+        float zMin = z0 - 1.6f, zMax = z0 + (LARGO_MODULO - 1) * CELDA + 1.6f;
+
+        var fuera = new Puesto[ANGULOS.Length];
+        for (int i = 0; i < ANGULOS.Length; i++)
+        {
+            float a = (ANGULOS[i] + giroExtra) * Mathf.Deg2Rad;
+            var pos = new Vector3(centro.x + Mathf.Sin(a) * d, 1.62f,
+                                  centro.z - Mathf.Cos(a) * d);
+            pos.x = Mathf.Clamp(pos.x, xMin, xMax);
+            pos.z = Mathf.Clamp(pos.z, zMin, zMax);
+            // Mirando al centro de lo que hay que ver, con la vista algo por
+            // debajo del horizonte, que es como mira alguien de pie.
+            var haciaX = centro.x - pos.x;
+            var haciaZ = centro.z - pos.z;
+            float yaw = Mathf.Atan2(haciaX, haciaZ) * Mathf.Rad2Deg;
+            fuera[i] = new Puesto { pos = pos, giro = new Vector3(3f, yaw, 0) };
+        }
+        return fuera;
+    }
+
+    // La caja que ocupan los objetos interactuables de un modulo, incluidas
+    // las piezas de casco que son objetos (ventanas, capsulas) y la puerta.
+    static Bounds CajaDeObjetos(int modulo)
+    {
+        var p = GRA2_Planos.Planos()[modulo];
+        var dianas = new List<GameObject>();
+        var objetos = GameObject.Find($"Objetos_M{modulo + 1}");
+        if (objetos != null)
+            foreach (Transform h in objetos.transform)
+                if (h.name.Length > 0 && char.IsLower(h.name[0])) dianas.Add(h.gameObject);
+        foreach (var extra in new[] { p.ventanaDer, p.ventanaIzq, p.puertaId })
+            if (extra != null) { var g = GameObject.Find(extra); if (g != null) dianas.Add(g); }
+
+        if (dianas.Count == 0)
+            return new Bounds(new Vector3(CELDA, 1.5f, ZModulo(modulo) + CELDA), Vector3.one * 4);
+
+        var b = GRA2_Planos.Caja(dianas[0]);
+        foreach (var g in dianas) b.Encapsulate(GRA2_Planos.Caja(g));
+        return b;
     }
 
     // --- recorridos a 30 fps ---
@@ -599,6 +829,7 @@ public static class GRA2_Nave
     public static void ComprobarPuestos()
     {
         if (GameObject.Find("Nave") == null) Montar();
+        OlvidarPuestos();
         var planes = GRA2_Planos.Planos();
         var cam = Camera.main;
         int malos = 0;

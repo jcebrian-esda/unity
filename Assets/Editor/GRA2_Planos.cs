@@ -83,7 +83,7 @@ public static class GRA2_Planos
         return go;
     }
 
-    static Bounds Caja(GameObject go)
+    public static Bounds Caja(GameObject go)
     {
         var rs = go.GetComponentsInChildren<Renderer>();
         if (rs.Length == 0) return new Bounds(go.transform.position, Vector3.zero);
@@ -553,7 +553,8 @@ public static class GRA2_Planos
     // fuera de cuadro y el punto acababa pegado al borde, con el rotulo medio
     // cortado. Se proyectan las ocho esquinas de la caja, se recorta contra el
     // cuadro y el punto es el centro de lo que queda dentro.
-    public static string Punto(Camera cam, GameObject go, string id, string cerca)
+    public static string Punto(Camera cam, GameObject go, string id, string cerca,
+                               bool avisar = true)
     {
         var b = Caja(go);
         float x0 = 1f, x1 = 0f, y0 = 1f, y1 = 0f;
@@ -570,11 +571,11 @@ public static class GRA2_Planos
             x0 = Mathf.Min(x0, v.x); x1 = Mathf.Max(x1, v.x);
             y0 = Mathf.Min(y0, 1f - v.y); y1 = Mathf.Max(y1, 1f - v.y);
         }
-        if (!alguno) { Debug.LogWarning("Fuera de cuadro: " + id); return null; }
+        if (!alguno) { if (avisar) Debug.LogWarning("Fuera de cuadro: " + id); return null; }
 
         float vx0 = Mathf.Max(0f, x0), vx1 = Mathf.Min(1f, x1);
         float vy0 = Mathf.Max(0f, y0), vy1 = Mathf.Min(1f, y1);
-        if (vx1 <= vx0 || vy1 <= vy0) { Debug.LogWarning("No se ve en el plano: " + id); return null; }
+        if (vx1 <= vx0 || vy1 <= vy0) { if (avisar) Debug.LogWarning("No se ve en el plano: " + id); return null; }
 
         float cx = (vx0 + vx1) / 2f, cy = (vy0 + vy1) / 2f;
         float ancho = Mathf.Clamp(vx1 - vx0, 0.04f, 0.5f);
