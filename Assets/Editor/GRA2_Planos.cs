@@ -114,7 +114,7 @@ public static class GRA2_Planos
         go.transform.position += new Vector3(x - b.center.x, y - b.min.y, z - b.center.z);
     }
 
-    static Light Luz(string nombre, LightType tipo, Vector3 pos, Vector3 giro, Color color,
+    public static Light Luz(string nombre, LightType tipo, Vector3 pos, Vector3 giro, Color color,
                      float intensidad, float rango, float angulo, bool sombras, Transform padre)
     {
         var go = new GameObject(nombre);
@@ -133,7 +133,7 @@ public static class GRA2_Planos
     // El tonemapping no es acabado, es requisito: sin el, URP recorta a color
     // plano todo valor por encima de 1 y la imagen no tiene tonos intermedios.
 
-    static VolumeProfile Perfil()
+    public static VolumeProfile Perfil()
     {
         var antiguo = AssetDatabase.LoadAssetAtPath<VolumeProfile>(PERFIL);
         if (antiguo != null) AssetDatabase.DeleteAsset(PERFIL);
@@ -271,7 +271,7 @@ public static class GRA2_Planos
         l.shadows = LightShadows.Soft;
     }
 
-    static void Camara(Vector3 pos, Vector3 giro)
+    public static void Camara(Vector3 pos, Vector3 giro)
     {
         var go = new GameObject("Camara");
         go.transform.position = pos;
@@ -288,7 +288,7 @@ public static class GRA2_Planos
         go.tag = "MainCamera";
     }
 
-    static void PostProceso(VolumeProfile perfil)
+    public static void PostProceso(VolumeProfile perfil)
     {
         var go = new GameObject("PostProceso");
         var v = go.AddComponent<Volume>();

@@ -106,6 +106,74 @@ public static class GRA2_Nave
         }
     }
 
+
+    // --- luz ---
+    //
+    // Los mismos valores que GRA2_Planos, medidos sobre sus renders, pero
+    // extendidos a los 72 metros de nave. Se reusan sus metodos en vez de
+    // copiarlos: si manana se retoca la exposicion, se retoca en un sitio.
+
+    static void Iluminar()
+    {
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(0.225f, 0.265f, 0.335f);
+        RenderSettings.fog = true;
+        RenderSettings.fogMode = FogMode.Exponential;
+        RenderSettings.fogDensity = 0.008f;
+        RenderSettings.fogColor = new Color(0.04f, 0.055f, 0.08f);
+
+        var raiz = new GameObject("Luces").transform;
+
+        // Las dos direccionales son globales: una sola vez para toda la nave.
+        GRA2_Planos.Luz("Relleno", LightType.Directional, Vector3.zero, new Vector3(50, -160, 0),
+            new Color(0.20f, 0.26f, 0.38f), 1.10f, 10f, 30f, false, raiz);
+        GRA2_Planos.Luz("Contra", LightType.Directional, Vector3.zero, new Vector3(35, 25, 0),
+            new Color(0.16f, 0.21f, 0.33f), 0.50f, 10f, 30f, false, raiz);
+
+        // Plafones de techo cada celda, de proa a popa. En los modulos van
+        // centrados entre las dos columnas; en los pasillos, sobre la unica
+        // columna que hay. Son la luz que hace que el techo exista: hasta el
+        // 1 de diciembre el techo miraba al reves y no se veia, asi que estos
+        // plafones estaban iluminando un agujero.
+        int fin = ZModulo(3) + (LARGO_MODULO - 1) * CELDA;
+        for (int z = 0; z <= fin; z += CELDA)
+        {
+            bool enPasillo = true;
+            for (int m = 0; m < 4; m++)
+            {
+                int z0 = ZModulo(m);
+                if (z >= z0 && z <= z0 + (LARGO_MODULO - 1) * CELDA) { enPasillo = false; break; }
+            }
+            GRA2_Planos.Luz("Plafon_" + z, LightType.Point,
+                new Vector3(enPasillo ? CELDA : 2f, 2.86f, z), Vector3.zero,
+                new Color(0.62f, 0.78f, 0.94f), 1.6f, 5.2f, 30f, false, raiz);
+        }
+
+        // Una clave fria por modulo, sobre su celda central, que es donde
+        // estaran los objetos. La luz de atencion sobre cada objeto se anade
+        // despues, al encuadrar, no aqui.
+        for (int m = 0; m < 4; m++)
+        {
+            int zc = ZModulo(m) + CELDA;
+            GRA2_Planos.Luz($"Clave_M{m + 1}", LightType.Spot,
+                new Vector3(1.2f, 2.6f, zc - 1f), new Vector3(42, 20, 0),
+                new Color(0.38f, 0.80f, 0.92f), 5.6f, 13f, 66f, true, raiz);
+        }
+
+        // Cada vano iluminado por detras: sin espacio iluminado al otro lado,
+        // una puerta abierta es un agujero negro y no una promesa de seguir.
+        for (int m = 0; m < 3; m++)
+        {
+            int zp = ZPasillo(m);
+            GRA2_Planos.Luz($"Umbral_{m + 1}", LightType.Point,
+                new Vector3(CELDA, 1.6f, zp + CELDA), Vector3.zero,
+                new Color(0.58f, 0.80f, 0.96f), 5f, 6.5f, 30f, false, raiz);
+        }
+
+        GRA2_Planos.PostProceso(GRA2_Planos.Perfil());
+        GRA2_Planos.Camara(new Vector3(CELDA, 1.62f, ZModulo(0) - 1f), new Vector3(2, 0, 0));
+    }
+
     [MenuItem("GRA2/Nave/1 Montar la nave entera")]
     public static void Montar()
     {
@@ -134,13 +202,27 @@ public static class GRA2_Nave
                 Poner(M_PLANO, "MuroProa_1", new Vector3(CELDA, 0, z0), 90, mod);
             }
             // Muro de fondo a la izquierda: el paso sigue por la derecha.
-            Poner(M_IZQ, $"MuroFondo_M{m + 1}", new Vector3(0, 0, z0 + LARGO_MODULO * CELDA), -90, mod);
+            //
+            // Va en la ULTIMA celda construida, no una celda mas alla. Una pieza
+            // de muro girada -90 cierra en el borde lejano de su celda, asi que
+            // puesta en z0+12 cerraba en z0+16 y dejaba el lateral izquierdo
+            // abierto al vacio entre el modulo y el pasillo.
+            // Plano, no dividido: un fondo ciego se cierra con pared lisa. La
+            // pieza dividida, de canto, se lee como un panel suelto en medio
+            // del suelo en vez de como el final del modulo.
+            Poner(M_PLANO, $"MuroFondo_M{m + 1}", new Vector3(0, 0, z0 + (LARGO_MODULO - 1) * CELDA), -90, mod);
 
             if (m < 3)
             {
                 int zp = ZPasillo(m);
                 var pas = new GameObject($"Pasillo_{m + 1}").transform;
                 pas.SetParent(raiz, false);
+                // La celda del vano: entre el final del modulo y el pasillo
+                // queda un tramo de cuatro unidades que tambien es nave.
+                Poner(SUELO, $"SueloVano_{m + 1}", new Vector3(CELDA, 0, zp - CELDA), 0, pas);
+                PonerTecho(TECHO, $"TechoVano_{m + 1}", new Vector3(CELDA, 3, zp - CELDA), pas);
+                Poner(M_IZQ, $"MuroVanoIzq_{m + 1}", new Vector3(CELDA, 0, zp - CELDA), 180, pas);
+                Poner(M_DER, $"MuroVanoDer_{m + 1}", new Vector3(CELDA, 0, zp - CELDA), 0, pas);
                 Poner(VANO, $"Vano_{m + 1}", new Vector3(CELDA, 0, zp - 2), 0, pas);
                 var hoja = Poner(PUERTA, $"Puerta_{m + 1}", new Vector3(CELDA, 0, zp - 2), 0, pas);
                 if (hoja != null) hoja.name = $"Puerta_{m + 1}";   // la mueve la animacion
@@ -149,10 +231,13 @@ public static class GRA2_Nave
             else
             {
                 // El ultimo modulo se cierra: de aqui no se sale.
-                Poner(M_PLANO, "MuroPopa_0", new Vector3(0, 0, z0 + LARGO_MODULO * CELDA), -90, mod);
-                Poner(M_PLANO, "MuroPopa_1", new Vector3(CELDA, 0, z0 + LARGO_MODULO * CELDA), -90, mod);
+                int zf = z0 + (LARGO_MODULO - 1) * CELDA;
+                Poner(M_PLANO, "MuroPopa_0", new Vector3(0, 0, zf), -90, mod);
+                Poner(M_PLANO, "MuroPopa_1", new Vector3(CELDA, 0, zf), -90, mod);
             }
         }
+
+        Iluminar();
 
         if (!AssetDatabase.IsValidFolder("Assets/Escenas"))
             AssetDatabase.CreateFolder("Assets", "Escenas");
