@@ -456,6 +456,32 @@ public static class GRA2_Planos
         return ruta;
     }
 
+    // Render a una ruta y un tamaño cualesquiera, sin escribir en consola.
+    //
+    // Lo usa la secuencia de recorrido, que saca cientos de fotogramas: a
+    // 1920x1080 serian gigabytes de intermedios y un log por cada uno. El
+    // video se encoda despues desde esos fotogramas y se borran.
+    public static void RenderA(string rutaCompleta, int ancho, int alto)
+    {
+        var cam = Camera.main;
+        if (cam == null) { Debug.LogError("Sin camara para " + rutaCompleta); return; }
+        var rt = new RenderTexture(ancho, alto, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
+        var antes = cam.targetTexture;
+        cam.targetTexture = rt;
+        cam.Render();
+        var activa = RenderTexture.active;
+        RenderTexture.active = rt;
+        var tex = new Texture2D(ancho, alto, TextureFormat.RGB24, false);
+        tex.ReadPixels(new Rect(0, 0, ancho, alto), 0, 0);
+        tex.Apply();
+        RenderTexture.active = activa;
+        cam.targetTexture = antes;
+        Directory.CreateDirectory(Path.GetDirectoryName(rutaCompleta));
+        File.WriteAllBytes(rutaCompleta, tex.EncodeToPNG());
+        Object.DestroyImmediate(tex);
+        rt.Release(); Object.DestroyImmediate(rt);
+    }
+
     public static void Render(string png)
     {
         var cam = Camera.main;
@@ -592,10 +618,18 @@ public static class GRA2_Planos
     {
         var b = Caja(go);
         destino = b.center;
-        // Distancia a la que el objeto ocupa algo mas de la mitad del alto del
-        // cuadro. Con un minimo, para no meter la camara dentro de la cosa.
+        // Distancia a la que el objeto llena casi el alto del cuadro.
+        //
+        // Estaba en 1.9 y Jorge lo dijo al jugarlo: "da la sensacion de que no
+        // se acerca lo suficiente". Era cierto; con 1.9 el objeto ocupaba algo
+        // mas de media pantalla y parecia que uno se quedaba a medio camino.
+        // Con 1.3 se planta delante de la cosa, que es lo que uno hace cuando
+        // va a mirar algo de cerca.
+        //
+        // El minimo baja de 1.35 a 1.0 por lo mismo, pero no mas: por debajo
+        // la camara empieza a meterse dentro de los objetos pequeños.
         float tam = Mathf.Max(b.size.x, b.size.y, b.size.z);
-        d = Mathf.Max(1.35f, (tam * 0.5f) / Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.9f);
+        d = Mathf.Max(1.0f, (tam * 0.5f) / Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.3f);
         dir = destino - origen; dir.y = 0;
         if (dir.sqrMagnitude < 0.01f) dir = Vector3.forward;
         dir.Normalize();

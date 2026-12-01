@@ -337,44 +337,300 @@ public static class GRA2_Nave
         if (GameObject.Find("Nave") == null) Montar();
         var planes = GRA2_Planos.Planos();
         var cam = Camera.main;
+        int tomas = 0, cuadros = 0;
+        var t0 = System.DateTime.UtcNow;
 
         for (int m = 0; m < planes.Length; m++)
         {
             var p = planes[m];
             var dz = new Vector3(0, 0, ZModulo(m));
             GRA2_Planos.DZ = dz;
-
-            // La luz de atencion del modulo: una sola, la que el plano pedia,
-            // y se quita al terminar para que no ilumine al vecino.
             GRA2_Planos.Atencion(p.atencion + dz);
 
-            cam.transform.position = p.camPos + dz;
-            cam.transform.rotation = Quaternion.Euler(p.camGiro);
-            GRA2_Planos.Render(p.png);
+            var objetos = GameObject.Find($"Objetos_M{m + 1}");
+            var dianas = new List<GameObject>();
+            foreach (Transform h in objetos.transform)
+                if (h.name.Length > 0 && char.IsLower(h.name[0])) dianas.Add(h.gameObject);
+            foreach (var extra in new[] { p.ventanaDer, p.ventanaIzq, p.puertaId })
+                if (extra != null) { var g = GameObject.Find(extra); if (g != null) dianas.Add(g); }
 
-            // El transito es la toma de cruzar el vano, asi que la puerta tiene
-            // que estar abierta: con ella cerrada la camara miraba un panel y
-            // los tres planos de transito salian negros (3,5 sobre 255).
+            var puestos = Puestos(p, m);
+            for (int q = 0; q < puestos.Length; q++)
+            {
+                // El plano general desde este puesto.
+                cam.transform.position = puestos[q].pos;
+                cam.transform.rotation = Quaternion.Euler(puestos[q].giro);
+                GRA2_Planos.Render(NombrePuesto(p.png, q));
+                tomas++;
+
+                // Y un recorrido desde aqui hasta cada objeto. Terminan todos
+                // en el mismo encuadre, el canonico, para que el video y el
+                // primer plano empalmen sin salto.
+                foreach (var g in dianas)
+                {
+                    var fin = FinDeRecorrido(cam, p, m, g, out var destino, out var dir, out var d);
+                    cuadros += RenderRecorrido(cam, puestos[q].pos, fin, destino, dir, d,
+                                               NombreVideo(p.png, g.name, q));
+                    cam.transform.position = puestos[q].pos;
+                    cam.transform.rotation = Quaternion.Euler(puestos[q].giro);
+                }
+            }
+
+            // Los primeros planos: uno por objeto, desde el encuadre canonico.
+            foreach (var g in dianas)
+            {
+                var fin = FinDeRecorrido(cam, p, m, g, out var destino, out var dir, out var d);
+                cam.transform.position = fin;
+                cam.transform.LookAt(destino);
+                var luz = GRA2_Planos.LuzCerca(cam, destino, dir, d, 13f);
+                GRA2_Planos.Render(GRA2_Planos.NombreCerca(p.png, g.name));
+                Object.DestroyImmediate(luz);
+                tomas++;
+            }
+
+            // Los traslados entre puestos, en los dos sentidos.
+            for (int q = 0; q < puestos.Length; q++)
+            {
+                int otro = (q + 1) % puestos.Length;
+                if (otro == q) continue;
+                cuadros += RenderTraslado(cam, puestos[q], puestos[otro],
+                                          NombreTraslado(p.png, q, otro));
+            }
+
+            // El transito y la puerta, desde el primer puesto.
+            cam.transform.position = puestos[0].pos;
+            cam.transform.rotation = Quaternion.Euler(puestos[0].giro);
             AbrirPuerta(m + 1, 1f);
             GRA2_Planos.RenderTransito(p, cam);
             AbrirPuerta(m + 1, 0f);
-
-            var objetos = GameObject.Find($"Objetos_M{m + 1}");
-            var vano = p.puertaId != null ? GameObject.Find(p.puertaId) : null;
-            cam.transform.position = p.camPos + dz;
-            cam.transform.rotation = Quaternion.Euler(p.camGiro);
-            GRA2_Planos.RenderCerca(p, cam, objetos.transform,
-                                    vano != null ? vano.transform : null);
-
-            cam.transform.position = p.camPos + dz;
-            cam.transform.rotation = Quaternion.Euler(p.camGiro);
+            cam.transform.position = puestos[0].pos;
+            cam.transform.rotation = Quaternion.Euler(puestos[0].giro);
             RenderPuerta(p, cam, m);
 
             var at = GameObject.Find("Atencion");
             if (at != null) Object.DestroyImmediate(at);
         }
         GRA2_Planos.DZ = Vector3.zero;
-        Debug.Log("Nave renderizada: " + planes.Length + " modulos");
+        var seg = (System.DateTime.UtcNow - t0).TotalSeconds;
+        Debug.Log($"Nave renderizada: {tomas} tomas y {cuadros} fotogramas de recorrido "
+                + $"en {seg / 60:0.0} minutos. Ahora: sh tools/encodear.sh");
+    }
+
+    public static string NombrePuesto(string png, int q) =>
+        q == 0 ? png : System.IO.Path.GetFileNameWithoutExtension(png) + $"__p{q + 1}.png";
+
+    public static string NombreVideo(string png, string id, int q) =>
+        System.IO.Path.GetFileNameWithoutExtension(png) + "__" + id + $"__p{q + 1}";
+
+    // --- las posiciones del jugador ---
+    //
+    // Hasta ahora cada modulo se veia desde un unico sitio, siempre el mismo,
+    // y eso hace que la sala se lea como un decorado y no como un lugar por el
+    // que uno se mueve: el jugador va a un objeto, vuelve, y el plano es
+    // exactamente el de antes.
+    //
+    // Cada modulo tiene ahora dos puntos donde plantarse. Se cambia de uno a
+    // otro al terminar con un objeto, asi que la sala se ve distinta cada vez
+    // que se vuelve a ella.
+    //
+    // Dos y no mas, por un motivo de coste que se nota: todo se multiplica por
+    // el numero de posiciones. Los puntos interactuables hay que exportarlos
+    // desde cada una, porque un objeto cae en otro sitio del cuadro, y los
+    // recorridos tambien, porque salen de donde esta el jugador. Con dos son
+    // 38 recorridos; con tres serian 57.
+    //
+    // El segundo punto esta desplazado a la derecha y algo adelantado, con la
+    // camara girada hacia el centro del modulo. No vale ponerlo en cualquier
+    // sitio: desde el tienen que verse TODOS los objetos del modulo, o alguno
+    // se quedaria sin poder pulsarse. Eso lo comprueba el exportador, que
+    // avisa de cada objeto que se le sale del cuadro.
+    public struct Puesto { public Vector3 pos; public Vector3 giro; }
+
+    public static Puesto[] Puestos(GRA2_Planos.Plano p, int modulo)
+    {
+        var dz = new Vector3(0, 0, ZModulo(modulo));
+        return new[]
+        {
+            new Puesto { pos = p.camPos + dz, giro = p.camGiro },
+            new Puesto {
+                pos = p.camPos + dz + new Vector3(2.4f, 0.06f, 1.6f),
+                giro = p.camGiro + new Vector3(0, -13f, 0) },
+        };
+    }
+
+    // --- recorridos a 30 fps ---
+    //
+    // Tres fotogramas por recorrido son cinco imagenes por segundo: eso no se
+    // lee como moverse, se lee como un pase de diapositivas. Para que parezca
+    // que uno anda hacen falta 24 o 30, y a esa cantidad las imagenes sueltas
+    // dejan de valer: treinta WebP por recorrido serian decenas de MB, y el
+    // peso de la pagina es una variable del diseño experimental.
+    //
+    // Asi que se sacan los fotogramas en PNG a 1280x720, a una carpeta
+    // temporal, y tools/encodear.sh los convierte en un clip de video y los
+    // borra. El video comprime en el tiempo, que es justo lo que un travelling
+    // tiene de sobra: fotogramas casi iguales.
+    public const int FPS = 30;
+    // De 0,9 a 1,4 segundos. Jorge: "hay que darle mas espacio, mas tiempo".
+    // A 0,9 el recorrido terminaba antes de que diera tiempo a leerlo como un
+    // desplazamiento; a 1,4 caben dos pasos completos y se percibe la
+    // distancia recorrida. No mas, porque son 19 objetos por partida y cada
+    // decima se multiplica por diecinueve.
+    public const float DURACION = 1.4f;
+    public static int Fotogramas => Mathf.RoundToInt(FPS * DURACION);
+    // Dos pasos por recorrido, que es lo que suena: sonido.js dispara las
+    // pisadas cada 340 ms y el recorrido dura 1,4 s.
+    const float PASOS_POR_RECORRIDO = 2f;
+
+    static string CarpetaCrudos()
+    {
+        var assets = new System.IO.DirectoryInfo(Application.dataPath);
+        var casa = assets.Parent.Parent.Parent.FullName;
+        var ruta = System.IO.Path.Combine(casa, "GRATest", "assets", "crudos");
+        System.IO.Directory.CreateDirectory(ruta);
+        return ruta;
+    }
+
+    // Donde acaba la camara al mirar un objeto. Se calcula SIEMPRE desde el
+    // primer puesto, aunque se venga del segundo, para que el primer plano del
+    // objeto sea uno solo: asi los dos recorridos terminan exactamente en la
+    // misma imagen y no hay salto al pasar del video a la foto. Ademas evita
+    // tener dos versiones de cada primer plano, que es donde van los items.
+    static Vector3 FinDeRecorrido(Camera cam, GRA2_Planos.Plano p, int modulo,
+                                  GameObject objetivo,
+                                  out Vector3 destino, out Vector3 dir, out float d)
+    {
+        var canonico = Puestos(p, modulo)[0].pos;
+        return GRA2_Planos.PosicionCerca(cam, canonico, objetivo, out destino, out dir, out d);
+    }
+
+    // Un recorrido: de donde esta el jugador hasta el objeto, con la camara
+    // acelerando y frenando en vez de a velocidad constante, que es lo que
+    // hace que no parezca una grua de estudio.
+    static int RenderRecorrido(Camera cam, Vector3 origen, Vector3 pos, Vector3 destino,
+                               Vector3 dir, float d, string nombre)
+    {
+        var carpeta = System.IO.Path.Combine(CarpetaCrudos(), nombre);
+        System.IO.Directory.CreateDirectory(carpeta);
+        foreach (var f in System.IO.Directory.GetFiles(carpeta, "*.png")) System.IO.File.Delete(f);
+
+        int n = Fotogramas;
+        for (int i = 0; i < n; i++)
+        {
+            float t = (i + 1) / (float)n;
+            // Suavizado en los dos extremos: arrancar y parar de golpe se nota
+            // mas que ir despacio.
+            float e = t * t * (3f - 2f * t);
+            var centro = Vector3.Lerp(origen, pos, e);
+
+            // Cabeceo: el vaiven de andar. Dos pasos por recorrido, apagado en
+            // los extremos para que el primer y el ultimo fotograma esten
+            // quietos (el ultimo tiene que coincidir con el primer plano).
+            //
+            // Deliberadamente pequeño. Un cabeceo marcado es de los efectos
+            // que peor sientan a quien tiene problemas vestibulares, y aunque
+            // con movimiento reducido no hay recorrido ninguno, no hace falta
+            // llegar al limite para que se lea como andar.
+            float sobre = Mathf.Sin(t * Mathf.PI);              // 0 -> 1 -> 0
+            float fase = t * Mathf.PI * 2f * PASOS_POR_RECORRIDO;
+            centro.y += Mathf.Sin(fase) * 0.035f * sobre;
+            var lateral = Vector3.Cross(Vector3.up, dir).normalized;
+            centro += lateral * (Mathf.Sin(fase * 0.5f) * 0.022f * sobre);
+
+            cam.transform.position = centro;
+            cam.transform.LookAt(destino);
+            // Y un balanceo minimo, que es lo que hace que no parezca una grua
+            // sobre railes.
+            cam.transform.Rotate(0, 0, Mathf.Sin(fase * 0.5f) * 0.55f * sobre, Space.Self);
+            var luz = GRA2_Planos.LuzCerca(cam, destino, dir, d, 13f * e * e);
+            GRA2_Planos.RenderA(System.IO.Path.Combine(carpeta, $"{i:D3}.png"), 1280, 720);
+            Object.DestroyImmediate(luz);
+        }
+        return n;
+    }
+
+    // El traslado de un puesto a otro dentro del mismo modulo.
+    //
+    // Hasta ahora, al terminar con un objeto el jugador aparecia de golpe en
+    // el otro puesto: la sala cambiaba de un fotograma al siguiente y Jorge lo
+    // describio como que "se congelan los frames". No era congelacion, era que
+    // no habia nada entre las dos imagenes.
+    //
+    // Aqui la camara tambien gira, no solo se traslada, asi que se interpola
+    // la rotacion ademas de la posicion.
+    static int RenderTraslado(Camera cam, Puesto desde, Puesto hasta, string nombre)
+    {
+        var carpeta = System.IO.Path.Combine(CarpetaCrudos(), nombre);
+        System.IO.Directory.CreateDirectory(carpeta);
+        foreach (var f in System.IO.Directory.GetFiles(carpeta, "*.png")) System.IO.File.Delete(f);
+
+        var qa = Quaternion.Euler(desde.giro);
+        var qb = Quaternion.Euler(hasta.giro);
+        var dir = (hasta.pos - desde.pos); dir.y = 0;
+        if (dir.sqrMagnitude < 0.01f) dir = Vector3.forward;
+        dir.Normalize();
+        var lateral = Vector3.Cross(Vector3.up, dir).normalized;
+
+        int n = Fotogramas;
+        for (int i = 0; i < n; i++)
+        {
+            float t = (i + 1) / (float)n;
+            float e = t * t * (3f - 2f * t);
+            var centro = Vector3.Lerp(desde.pos, hasta.pos, e);
+            float sobre = Mathf.Sin(t * Mathf.PI);
+            float fase = t * Mathf.PI * 2f * PASOS_POR_RECORRIDO;
+            centro.y += Mathf.Sin(fase) * 0.035f * sobre;
+            centro += lateral * (Mathf.Sin(fase * 0.5f) * 0.022f * sobre);
+            cam.transform.position = centro;
+            cam.transform.rotation = Quaternion.Slerp(qa, qb, e);
+            cam.transform.Rotate(0, 0, Mathf.Sin(fase * 0.5f) * 0.55f * sobre, Space.Self);
+            GRA2_Planos.RenderA(System.IO.Path.Combine(carpeta, $"{i:D3}.png"), 1280, 720);
+        }
+        return n;
+    }
+
+    public static string NombreTraslado(string png, int de, int a) =>
+        System.IO.Path.GetFileNameWithoutExtension(png) + $"__paso_p{de + 1}p{a + 1}";
+
+    // Que desde cada puesto se vean todos los objetos de su modulo. Sin esto,
+    // un objeto que se salga del cuadro desde la segunda posicion no se puede
+    // pulsar, y el jugador se queda encerrado en la sala sin saber por que.
+    [MenuItem("GRA2/Nave/5 Comprobar que se ve todo desde cada puesto")]
+    public static void ComprobarPuestos()
+    {
+        if (GameObject.Find("Nave") == null) Montar();
+        var planes = GRA2_Planos.Planos();
+        var cam = Camera.main;
+        int malos = 0;
+        for (int m = 0; m < planes.Length; m++)
+        {
+            var p = planes[m];
+            var puestos = Puestos(p, m);
+            var objetos = GameObject.Find($"Objetos_M{m + 1}");
+            var ids = new List<GameObject>();
+            foreach (Transform h in objetos.transform)
+                if (h.name.Length > 0 && char.IsLower(h.name[0])) ids.Add(h.gameObject);
+            foreach (var extra in new[] { p.ventanaDer, p.ventanaIzq, p.puertaId })
+                if (extra != null) { var g = GameObject.Find(extra); if (g != null) ids.Add(g); }
+
+            for (int q = 0; q < puestos.Length; q++)
+            {
+                cam.transform.position = puestos[q].pos;
+                cam.transform.rotation = Quaternion.Euler(puestos[q].giro);
+                var fuera = new List<string>();
+                foreach (var g in ids)
+                    if (GRA2_Planos.Punto(cam, g, g.name, "x") == null) fuera.Add(g.name);
+                if (fuera.Count > 0)
+                {
+                    malos++;
+                    Debug.LogWarning($"Modulo {m + 1}, puesto {q + 1}: no se ven "
+                                   + string.Join(", ", fuera));
+                }
+                else Debug.Log($"Modulo {m + 1}, puesto {q + 1}: se ven los {ids.Count}");
+            }
+        }
+        Debug.Log(malos == 0 ? "Todos los puestos ven todos sus objetos"
+                             : $"{malos} puestos con objetos fuera de cuadro");
     }
 
     // Los fotogramas de la puerta abriendose. Se encuadran desde el mismo sitio
@@ -419,46 +675,69 @@ public static class GRA2_Nave
         var planes = GRA2_Planos.Planos();
         var cam = Camera.main;
         var texto = new System.Text.StringBuilder();
-        texto.Append("{\n  \"nota\": \"Generado por GRA2_Nave.ExportarPuntos. No editar a mano.\",\n  \"salas\": {\n");
+        texto.Append("{\n  \"nota\": \"Generado por GRA2_Nave.ExportarPuntos. "
+                   + "No editar a mano. Cada sala lleva un bloque por puesto del "
+                   + "jugador: un objeto cae en otro sitio del cuadro segun desde "
+                   + "donde se mire.\",\n  \"salas\": {\n");
 
         for (int m = 0; m < planes.Length; m++)
         {
             var p = planes[m];
-            cam.transform.position = p.camPos + new Vector3(0, 0, ZModulo(m));
-            cam.transform.rotation = Quaternion.Euler(p.camGiro);
-
+            var puestos = Puestos(p, m);
             texto.Append("    \"" + p.escena + "\": {\n");
-            var lineas = new List<string>();
-            var objetos = GameObject.Find($"Objetos_M{m + 1}");
-            foreach (Transform h in objetos.transform)
+            texto.Append("      \"fondos\": [");
+            for (int q = 0; q < puestos.Length; q++)
             {
-                if (h.name.Length == 0 || char.IsUpper(h.name[0])) continue;
-                var l = GRA2_Planos.Punto(cam, h.gameObject, h.name,
-                                          GRA2_Planos.NombreCerca(p.png, h.name));
-                if (l != null) lineas.Add(l);
+                var png = NombrePuesto(p.png, q);
+                texto.Append((q > 0 ? ", " : "") + "\"assets/render/"
+                           + png.Substring(0, png.Length - 4) + ".webp\"");
             }
-            // Las piezas de ventana con nombre de guion viven en el casco, no
-            // entre los objetos: hay que buscarlas aparte.
-            foreach (var id in new[] { p.ventanaDer, p.ventanaIzq })
+            texto.Append("],\n      \"traslados\": {");
+            for (int q = 0; q < puestos.Length; q++)
             {
-                if (id == null) continue;
-                var g = GameObject.Find(id);
-                if (g == null) { Debug.LogWarning("No encuentro " + id); continue; }
-                var l = GRA2_Planos.Punto(cam, g, id, GRA2_Planos.NombreCerca(p.png, id));
-                if (l != null) lineas.Add(l);
+                int otro = (q + 1) % puestos.Length;
+                if (otro == q) continue;
+                texto.Append((q > 0 ? ", " : "") + $"\"{q}-{otro}\": \"assets/video/"
+                           + NombreTraslado(p.png, q, otro) + ".mp4\"");
             }
-            if (p.puertaId != null)
+            texto.Append("},\n      \"puestos\": [\n");
+
+            for (int q = 0; q < puestos.Length; q++)
             {
-                var g = GameObject.Find(p.puertaId);
-                if (g != null)
+                cam.transform.position = puestos[q].pos;
+                cam.transform.rotation = Quaternion.Euler(puestos[q].giro);
+                texto.Append("        {\n");
+                var lineasP = new List<string>();
+                var objetos = GameObject.Find($"Objetos_M{m + 1}");
+                foreach (Transform h in objetos.transform)
                 {
-                    var l = GRA2_Planos.Punto(cam, g, p.puertaId,
-                                              GRA2_Planos.NombreCerca(p.png, p.puertaId));
-                    if (l != null) lineas.Add(ConApertura(l, p));
+                    if (h.name.Length == 0 || char.IsUpper(h.name[0])) continue;
+                    var l = GRA2_Planos.Punto(cam, h.gameObject, h.name,
+                                              GRA2_Planos.NombreCerca(p.png, h.name));
+                    if (l != null) lineasP.Add(ConVideo(l, p, h.name, q));
                 }
+                foreach (var id in new[] { p.ventanaDer, p.ventanaIzq })
+                {
+                    if (id == null) continue;
+                    var g = GameObject.Find(id);
+                    if (g == null) { Debug.LogWarning("No encuentro " + id); continue; }
+                    var l = GRA2_Planos.Punto(cam, g, id, GRA2_Planos.NombreCerca(p.png, id));
+                    if (l != null) lineasP.Add(ConVideo(l, p, id, q));
+                }
+                if (p.puertaId != null)
+                {
+                    var g = GameObject.Find(p.puertaId);
+                    if (g != null)
+                    {
+                        var l = GRA2_Planos.Punto(cam, g, p.puertaId,
+                                                  GRA2_Planos.NombreCerca(p.png, p.puertaId));
+                        if (l != null) lineasP.Add(ConVideo(ConApertura(l, p), p, p.puertaId, q));
+                    }
+                }
+                texto.Append(string.Join(",\n", lineasP));
+                texto.Append("\n        }" + (q < puestos.Length - 1 ? "," : "") + "\n");
             }
-            texto.Append(string.Join(",\n", lineas));
-            texto.Append("\n    }" + (m < planes.Length - 1 ? "," : "") + "\n");
+            texto.Append("      ]\n    }" + (m < planes.Length - 1 ? "," : "") + "\n");
         }
         texto.Append("  }\n}\n");
 
@@ -466,6 +745,24 @@ public static class GRA2_Nave
             System.IO.Path.Combine(GRA2_Planos.CarpetaSalida(), "..", "..", "src", "escenas", "puntos.json"));
         System.IO.File.WriteAllText(ruta, texto.ToString());
         Debug.Log("Puntos de la nave en " + ruta);
+    }
+
+    // Cambia los "pasos" (tres imagenes sueltas) por el clip del recorrido.
+    // Se deja tambien la lista de pasos vacia a proposito: el motor usa el
+    // video si lo hay, y si un dia falta un clip no se queda sin camino.
+    static string ConVideo(string linea, GRA2_Planos.Plano p, string id, int q)
+    {
+        int ini = linea.IndexOf("\"pasos\"");
+        if (ini >= 0)
+        {
+            int fin = linea.IndexOf(']', ini);
+            if (fin > ini) linea = linea.Substring(0, ini) + "\"pasos\": []" + linea.Substring(fin + 1);
+        }
+        int cierre = linea.LastIndexOf('}');
+        if (cierre < 0) return linea;
+        var mp4 = "assets/video/" + NombreVideo(p.png, id, q) + ".mp4";
+        return linea.Substring(0, cierre).TrimEnd()
+             + ",\n        \"video\": \"" + mp4 + "\"\n      }" + linea.Substring(cierre + 1);
     }
 
     // Mete el array "abre" dentro de la ficha que ya ha escrito Punto, justo
