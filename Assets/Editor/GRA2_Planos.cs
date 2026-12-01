@@ -258,7 +258,7 @@ public static class GRA2_Planos
     // Lo mas brillante del cuadro tiene que ser aquello a lo que quieres que
     // mire el participante. Esto es esa luz: estrecha, sobre el objeto que
     // abre las preguntas.
-    static void Atencion(Vector3 sobre, float intensidad = 14f)
+    public static void Atencion(Vector3 sobre, float intensidad = 14f)
     {
         var raiz = GameObject.Find("Luces").transform;
         var go = new GameObject("Atencion");
@@ -376,7 +376,7 @@ public static class GRA2_Planos
 
     // --- montaje ---
 
-    struct Plano
+    public struct Plano
     {
         public string escena, png;
         public Vector3 camPos, camGiro, clavePos, claveGiro, atencion;
@@ -386,7 +386,7 @@ public static class GRA2_Planos
         public System.Action<Transform> contenido;
     }
 
-    static Plano[] Planos()
+    public static Plano[] Planos()
     {
         return new[]
         {
@@ -447,7 +447,7 @@ public static class GRA2_Planos
         AssetDatabase.Refresh();
     }
 
-    static string CarpetaSalida()
+    public static string CarpetaSalida()
     {
         var assets = new DirectoryInfo(Application.dataPath);           // .../GRA2/Assets
         var casa = assets.Parent.Parent.Parent.FullName;                 // /Users/<usuario>
@@ -456,7 +456,7 @@ public static class GRA2_Planos
         return ruta;
     }
 
-    static void Render(string png)
+    public static void Render(string png)
     {
         var cam = Camera.main;
         if (cam == null) { Debug.LogError("Sin camara en " + png); return; }
@@ -527,7 +527,7 @@ public static class GRA2_Planos
     // fuera de cuadro y el punto acababa pegado al borde, con el rotulo medio
     // cortado. Se proyectan las ocho esquinas de la caja, se recorta contra el
     // cuadro y el punto es el centro de lo que queda dentro.
-    static string Punto(Camera cam, GameObject go, string id, string cerca)
+    public static string Punto(Camera cam, GameObject go, string id, string cerca)
     {
         var b = Caja(go);
         float x0 = 1f, x1 = 0f, y0 = 1f, y1 = 0f;
@@ -570,7 +570,7 @@ public static class GRA2_Planos
     // donde ir hace falta una segunda imagen de cada objeto, tomada desde
     // cerca. La camara viaja en linea recta desde donde estaba, a la altura de
     // los ojos, y se detiene a la distancia que encuadra el objeto.
-    static void RenderCerca(Plano p, Camera cam, Transform raiz)
+    public static void RenderCerca(Plano p, Camera cam, Transform raiz, Transform vanoExplicito = null)
     {
         var origen = cam.transform.position;
         foreach (Transform h in raiz)
@@ -578,25 +578,40 @@ public static class GRA2_Planos
             if (h.name.Length == 0 || char.IsUpper(h.name[0])) continue;
             Acercar(p, cam, origen, h.gameObject, h.name);
         }
-        var vano = raiz.Find("VanoFondo");
+        var vano = vanoExplicito != null ? vanoExplicito : raiz.Find("VanoFondo");
         if (vano != null && p.puertaId != null) Acercar(p, cam, origen, vano.gameObject, p.puertaId);
         cam.transform.position = origen;
         cam.transform.rotation = Quaternion.Euler(p.camGiro);
     }
 
-    static void Acercar(Plano p, Camera cam, Vector3 origen, GameObject go, string id)
+    // Donde se planta la camara para mirar un objeto de cerca. Lo usa tanto el
+    // primer plano como los fotogramas de la puerta abriendose, para que los
+    // segundos encajen con el primero y no haya salto al pasar de uno a otro.
+    public static Vector3 PosicionCerca(Camera cam, Vector3 origen, GameObject go,
+                                        out Vector3 destino, out Vector3 dir, out float d)
     {
         var b = Caja(go);
-        var destino = b.center;
+        destino = b.center;
         // Distancia a la que el objeto ocupa algo mas de la mitad del alto del
         // cuadro. Con un minimo, para no meter la camara dentro de la cosa.
         float tam = Mathf.Max(b.size.x, b.size.y, b.size.z);
-        float d = Mathf.Max(1.35f, (tam * 0.5f) / Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.9f);
-        var dir = destino - origen; dir.y = 0;
+        d = Mathf.Max(1.35f, (tam * 0.5f) / Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.9f);
+        dir = destino - origen; dir.y = 0;
         if (dir.sqrMagnitude < 0.01f) dir = Vector3.forward;
         dir.Normalize();
         var pos = destino - dir * d;
         pos.y = Mathf.Clamp(destino.y + 0.35f, 1.1f, 2.0f);
+        return pos;
+    }
+
+    public static GameObject LuzCerca(Camera cam, Vector3 destino, Vector3 dir, float d, float intensidad)
+    {
+        return LuzInspeccion(cam, destino, dir, d, intensidad);
+    }
+
+    static void Acercar(Plano p, Camera cam, Vector3 origen, GameObject go, string id)
+    {
+        var pos = PosicionCerca(cam, origen, go, out var destino, out var dir, out var d);
         foreach (var t in PASOS)
         {
             cam.transform.position = Vector3.Lerp(origen, pos, t);
@@ -650,7 +665,14 @@ public static class GRA2_Planos
     // El plano de transito: lo que se ve al cruzar la puerta, desde dentro del
     // pasillo. Su unica funcion es que se perciba que uno se ha movido de sitio;
     // sin el, cambiar de modulo es cambiar de imagen y no se siente como andar.
-    static void RenderTransito(Plano p, Camera cam)
+    // Desplazamiento en z del modulo que se esta encuadrando. Es cero cuando
+    // cada modulo vive en su propia escena, y el z del modulo cuando todos
+    // viven juntos en la escena de GRA2_Nave. Solo afecta a lo que se coloca
+    // por coordenadas del plano (camaras y luces de encuadre); los objetos ya
+    // estan donde estan y se encuadran por su caja, no por su numero.
+    public static Vector3 DZ = Vector3.zero;
+
+    public static void RenderTransito(Plano p, Camera cam)
     {
         if (p.puertaId == null) return;
         var antes = cam.transform.position;
@@ -659,7 +681,7 @@ public static class GRA2_Planos
         // Luz propia del pasillo, solo para este plano: la del vano apunta hacia
         // la sala, asi que desde aqui se le ve la espalda y el fondo queda negro.
         var foco = new GameObject("Luz_Pasillo_Transito");
-        foco.transform.position = new Vector3(4f, 2.75f, 15.2f);
+        foco.transform.position = new Vector3(4f, 2.75f, 15.2f) + DZ;
         foco.transform.rotation = Quaternion.Euler(70f, 0f, 0f);
         var l = foco.AddComponent<Light>();
         l.type = LightType.Spot; l.color = new Color(0.58f, 0.82f, 0.96f);
@@ -667,14 +689,14 @@ public static class GRA2_Planos
         l.shadows = LightShadows.Soft;
 
         var relleno = new GameObject("Relleno_Pasillo_Transito");
-        relleno.transform.position = new Vector3(4f, 2.4f, 12f);
+        relleno.transform.position = new Vector3(4f, 2.4f, 12f) + DZ;
         var l2 = relleno.AddComponent<Light>();
         l2.type = LightType.Point; l2.color = new Color(0.42f, 0.6f, 0.78f);
         l2.intensity = 2.2f; l2.range = 6f;
 
         // Desde justo antes del vano: el marco entra en cuadro y encuadra el
         // pasillo, que es lo que hace que se lea como cruzar una puerta.
-        cam.transform.position = new Vector3(4f, 1.62f, 9.1f);
+        cam.transform.position = new Vector3(4f, 1.62f, 9.1f) + DZ;
         cam.transform.rotation = Quaternion.Euler(1.5f, 0f, 0f);
         Render(Path.GetFileNameWithoutExtension(p.png) + "__transito.png");
 
@@ -692,7 +714,7 @@ public static class GRA2_Planos
         return archivo.EndsWith(".png") ? archivo.Substring(0, archivo.Length - 4) + ".webp" : archivo;
     }
 
-    static string NombreCerca(string png, string id)
+    public static string NombreCerca(string png, string id)
     {
         return Path.GetFileNameWithoutExtension(png) + "__" + id + ".png";
     }

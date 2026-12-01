@@ -80,17 +80,61 @@ public static class GRA2_Nave
     }
 
     // Un tramo recto: suelo, techo, muros y zocalos, en las dos columnas.
-    static void Tramo(Transform padre, int z, string etq, bool ventanaDer, bool ventanaIzq)
+    //
+    // Las piezas de ventana llevan el nombre que les da el plano, porque ese
+    // nombre ES el identificador del punto interactuable: "ventana2" o
+    // "capsulas4" no son decoracion, son objetos que el jugador pulsa.
+    static void Tramo(Transform padre, int z, string etq, string ventanaDer, string ventanaIzq)
     {
         foreach (int x in new[] { 0, CELDA })
         {
             Poner(SUELO, $"Suelo_{etq}_{x}_{z}", new Vector3(x, 0, z), 0, padre);
             PonerTecho(TECHO, $"Techo_{etq}_{x}_{z}", new Vector3(x, 3, z), padre);
         }
-        Poner(ventanaIzq ? VENTANA : M_IZQ, $"MuroIzq_{etq}_{z}", new Vector3(0, 0, z), 180, padre);
-        Poner(ventanaDer ? M_VENT : M_DER, $"MuroDer_{etq}_{z}", new Vector3(CELDA, 0, z), 0, padre);
+        bool vi = ventanaIzq != null, vd = ventanaDer != null;
+        Poner(vi ? VENTANA : M_IZQ, vi ? ventanaIzq : $"MuroIzq_{etq}_{z}", new Vector3(0, 0, z), 180, padre);
+        Poner(vd ? M_VENT : M_DER, vd ? ventanaDer : $"MuroDer_{etq}_{z}", new Vector3(CELDA, 0, z), 0, padre);
         Poner(ZOCALO, $"ZocIzq_{etq}_{z}", new Vector3(0, 0, z), 180, padre);
         Poner(ZOCALO, $"ZocDer_{etq}_{z}", new Vector3(CELDA, 0, z), 0, padre);
+    }
+
+    // --- la puerta ---
+    //
+    // El panel mide 4,05 de alto y el techo esta a 3. Subiendolo 3 metros queda
+    // entero por encima del techo, invisible desde dentro, sin modelar nada y
+    // sin atravesar ninguna pared. Una compuerta que se retrae hacia arriba.
+    //
+    // Hacen falta DOS hojas: el panel mide 2,11 de ancho y el hueco del marco
+    // es mas ancho, asi que una sola dejaba rendija a cada lado y por ella se
+    // veia el pasillo con la puerta supuestamente cerrada. Dos hojas que se
+    // juntan en el centro lo cubren, y subir es mejor que correr a los lados
+    // porque hacia los lados se saldrian del marco y asomarian en la sala.
+    //
+    // El pivote del FBX esta 1,05 a la izquierda de la malla, asi que para
+    // dejar una malla centrada en X hay que colocarla en X menos 1,05.
+    public const float PUERTA_DESCENTRE = 1.05f;
+    public const float PUERTA_ANCHO = 2.11f;
+    public const float PUERTA_RECORRIDO = 3.0f;
+
+    static void PonerPuerta(int n, float x, float z, Transform padre)
+    {
+        float centroIzq = x - PUERTA_ANCHO / 2f;
+        float centroDer = x + PUERTA_ANCHO / 2f;
+        Poner(PUERTA, $"Puerta_{n}_izq", new Vector3(centroIzq - PUERTA_DESCENTRE, 0, z), 0, padre);
+        Poner(PUERTA, $"Puerta_{n}_der", new Vector3(centroDer - PUERTA_DESCENTRE, 0, z), 0, padre);
+    }
+
+    // t = 0 cerrada, t = 1 abierta del todo. Las dos hojas suben a la vez.
+    public static void AbrirPuerta(int n, float t)
+    {
+        float y = PUERTA_RECORRIDO * Mathf.Clamp01(t);
+        foreach (var lado in new[] { "izq", "der" })
+        {
+            var hoja = GameObject.Find($"Puerta_{n}_{lado}");
+            if (hoja == null) { Debug.LogWarning($"No hay Puerta_{n}_{lado}"); continue; }
+            var p = hoja.transform.position;
+            hoja.transform.position = new Vector3(p.x, y, p.z);
+        }
     }
 
     // El pasillo entre dos modulos: mas estrecho, solo la columna derecha.
@@ -113,7 +157,7 @@ public static class GRA2_Nave
     // extendidos a los 72 metros de nave. Se reusan sus metodos en vez de
     // copiarlos: si manana se retoca la exposicion, se retoca en un sitio.
 
-    static void Iluminar()
+    static void Iluminar(GRA2_Planos.Plano[] planes)
     {
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
         RenderSettings.ambientLight = new Color(0.225f, 0.265f, 0.335f);
@@ -149,15 +193,19 @@ public static class GRA2_Nave
                 new Color(0.62f, 0.78f, 0.94f), 1.6f, 5.2f, 30f, false, raiz);
         }
 
-        // Una clave fria por modulo, sobre su celda central, que es donde
-        // estaran los objetos. La luz de atencion sobre cada objeto se anade
-        // despues, al encuadrar, no aqui.
-        for (int m = 0; m < 4; m++)
+        // La clave de cada modulo es la que ya estaba medida sobre sus renders,
+        // desplazada a su z. No se inventa una nueva: si estos valores cambian,
+        // cambian en GRA2_Planos y aqui llegan solos.
+        for (int m = 0; m < planes.Length; m++)
         {
-            int zc = ZModulo(m) + CELDA;
+            var dz = new Vector3(0, 0, ZModulo(m));
             GRA2_Planos.Luz($"Clave_M{m + 1}", LightType.Spot,
-                new Vector3(1.2f, 2.6f, zc - 1f), new Vector3(42, 20, 0),
+                planes[m].clavePos + dz, planes[m].claveGiro,
                 new Color(0.38f, 0.80f, 0.92f), 5.6f, 13f, 66f, true, raiz);
+            if (planes[m].alarma)
+                GRA2_Planos.Luz($"Alarma_M{m + 1}", LightType.Point,
+                    new Vector3(-1.2f, 2.35f, 6) + dz, Vector3.zero,
+                    new Color(0.96f, 0.60f, 0.14f), 1.1f, 4.2f, 30f, false, raiz);
         }
 
         // Cada vano iluminado por detras: sin espacio iluminado al otro lado,
@@ -180,18 +228,24 @@ public static class GRA2_Nave
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         var raiz = new GameObject("Nave").transform;
 
+        var planes = GRA2_Planos.Planos();
+
         for (int m = 0; m < 4; m++)
         {
             var mod = new GameObject($"Modulo_{m + 1}").transform;
             mod.SetParent(raiz, false);
             int z0 = ZModulo(m);
 
+            var plan = planes[m];
+            int celdaVentana = plan.celdaVentana == 0 ? CELDA : plan.celdaVentana;
+
             for (int k = 0; k < LARGO_MODULO; k++)
             {
                 int z = z0 + k * CELDA;
-                // La ventana va en la celda del medio de cada modulo.
-                bool ventana = (k == 1);
-                Tramo(mod, z, $"M{m + 1}", ventana, false);
+                bool esta = (k * CELDA) == celdaVentana;
+                Tramo(mod, z, $"M{m + 1}",
+                      esta ? plan.ventanaDer : null,
+                      esta ? plan.ventanaIzq : null);
             }
 
             // Muro trasero solo en el primer modulo: en los demas, por detras
@@ -223,9 +277,10 @@ public static class GRA2_Nave
                 PonerTecho(TECHO, $"TechoVano_{m + 1}", new Vector3(CELDA, 3, zp - CELDA), pas);
                 Poner(M_IZQ, $"MuroVanoIzq_{m + 1}", new Vector3(CELDA, 0, zp - CELDA), 180, pas);
                 Poner(M_DER, $"MuroVanoDer_{m + 1}", new Vector3(CELDA, 0, zp - CELDA), 0, pas);
-                Poner(VANO, $"Vano_{m + 1}", new Vector3(CELDA, 0, zp - 2), 0, pas);
-                var hoja = Poner(PUERTA, $"Puerta_{m + 1}", new Vector3(CELDA, 0, zp - 2), 0, pas);
-                if (hoja != null) hoja.name = $"Puerta_{m + 1}";   // la mueve la animacion
+                // El marco lleva el id del guion ("puerta1"...), porque ese
+                // nombre es el identificador del punto interactuable.
+                Poner(VANO, plan.puertaId ?? $"Vano_{m + 1}", new Vector3(CELDA, 0, zp - 2), 0, pas);
+                PonerPuerta(m + 1, CELDA, zp - 2, pas);
                 Pasillo(pas, zp, m + 1);
             }
             else
@@ -237,11 +292,189 @@ public static class GRA2_Nave
             }
         }
 
-        Iluminar();
+        // Los objetos de cada modulo, tal como los escribe GRA2_Planos, pero
+        // colgados de un transform que ya esta en su z. Sus posiciones locales
+        // no cambian, asi que no hay que tocar ni una coordenada de los props.
+        for (int m = 0; m < 4; m++)
+        {
+            var hueco = new GameObject($"Objetos_M{m + 1}").transform;
+            hueco.SetParent(raiz, false);
+            // Primero en el origen y luego desplazado, en este orden: Poner()
+            // fija la posicion DEL MUNDO, no la local, asi que si el padre ya
+            // estuviera en su z los props se la saltarian y los cuatro modulos
+            // acabarian apilados en el primero. Creado el contenido con el
+            // padre en cero, moverlo se lleva a los hijos con el.
+            planes[m].contenido(hueco);
+            hueco.localPosition = new Vector3(0, 0, ZModulo(m));
+        }
+
+        Iluminar(planes);
 
         if (!AssetDatabase.IsValidFolder("Assets/Escenas"))
             AssetDatabase.CreateFolder("Assets", "Escenas");
         EditorSceneManager.SaveScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene(), ESCENA);
         Debug.Log($"Nave montada: 4 modulos, de z=0 a z={ZModulo(3) + LARGO_MODULO * CELDA}");
     }
+
+    // --- render ---
+    //
+    // Produce exactamente los mismos nombres de archivo que GRA2_Planos, para
+    // que el juego no se entere del cambio de tuberia: mismo plano general,
+    // mismos primeros planos, mismos fotogramas de recorrido, mismo transito.
+    // Lo unico que cambia es de donde salen, y que ahora al cruzar un vano se
+    // ve de verdad el modulo siguiente, porque esta ahi.
+
+    [MenuItem("GRA2/Nave/2 Renderizar desde la nave")]
+    public static void Renderizar()
+    {
+        if (GameObject.Find("Nave") == null) Montar();
+        var planes = GRA2_Planos.Planos();
+        var cam = Camera.main;
+
+        for (int m = 0; m < planes.Length; m++)
+        {
+            var p = planes[m];
+            var dz = new Vector3(0, 0, ZModulo(m));
+            GRA2_Planos.DZ = dz;
+
+            // La luz de atencion del modulo: una sola, la que el plano pedia,
+            // y se quita al terminar para que no ilumine al vecino.
+            GRA2_Planos.Atencion(p.atencion + dz);
+
+            cam.transform.position = p.camPos + dz;
+            cam.transform.rotation = Quaternion.Euler(p.camGiro);
+            GRA2_Planos.Render(p.png);
+
+            GRA2_Planos.RenderTransito(p, cam);
+
+            var objetos = GameObject.Find($"Objetos_M{m + 1}");
+            var vano = p.puertaId != null ? GameObject.Find(p.puertaId) : null;
+            cam.transform.position = p.camPos + dz;
+            cam.transform.rotation = Quaternion.Euler(p.camGiro);
+            GRA2_Planos.RenderCerca(p, cam, objetos.transform,
+                                    vano != null ? vano.transform : null);
+
+            cam.transform.position = p.camPos + dz;
+            cam.transform.rotation = Quaternion.Euler(p.camGiro);
+            RenderPuerta(p, cam, m);
+
+            var at = GameObject.Find("Atencion");
+            if (at != null) Object.DestroyImmediate(at);
+        }
+        GRA2_Planos.DZ = Vector3.zero;
+        Debug.Log("Nave renderizada: " + planes.Length + " modulos");
+    }
+
+    // Los fotogramas de la puerta abriendose. Se encuadran desde el mismo sitio
+    // que el primer plano de la puerta, para que el juego pase del uno a los
+    // otros sin salto: la camara no se mueve, se mueve la puerta.
+    //
+    // No se incluye la cerrada: esa ya es el primer plano.
+    public static readonly float[] APERTURAS = { 0.35f, 0.70f, 1f };
+
+    public static string NombreAbre(string png, string id, float t) =>
+        System.IO.Path.GetFileNameWithoutExtension(png) + "__" + id
+        + "__abre" + Mathf.RoundToInt(t * 100) + ".png";
+
+    static void RenderPuerta(GRA2_Planos.Plano p, Camera cam, int m)
+    {
+        if (p.puertaId == null) return;
+        var marco = GameObject.Find(p.puertaId);
+        if (marco == null) { Debug.LogWarning("Sin marco " + p.puertaId); return; }
+
+        var origen = cam.transform.position;
+        var pos = GRA2_Planos.PosicionCerca(cam, origen, marco, out var destino, out var dir, out var d);
+        cam.transform.position = pos;
+        cam.transform.LookAt(destino);
+
+        foreach (var t in APERTURAS)
+        {
+            AbrirPuerta(m + 1, t);
+            var luz = GRA2_Planos.LuzCerca(cam, destino, dir, d, 13f);
+            GRA2_Planos.Render(NombreAbre(p.png, p.puertaId, t));
+            Object.DestroyImmediate(luz);
+        }
+        AbrirPuerta(m + 1, 0f);     // se queda cerrada para el resto de tomas
+
+        cam.transform.position = origen;
+        cam.transform.rotation = Quaternion.Euler(p.camGiro);
+    }
+
+    [MenuItem("GRA2/Nave/3 Exportar los puntos")]
+    public static void ExportarPuntos()
+    {
+        if (GameObject.Find("Nave") == null) Montar();
+        var planes = GRA2_Planos.Planos();
+        var cam = Camera.main;
+        var texto = new System.Text.StringBuilder();
+        texto.Append("{\n  \"nota\": \"Generado por GRA2_Nave.ExportarPuntos. No editar a mano.\",\n  \"salas\": {\n");
+
+        for (int m = 0; m < planes.Length; m++)
+        {
+            var p = planes[m];
+            cam.transform.position = p.camPos + new Vector3(0, 0, ZModulo(m));
+            cam.transform.rotation = Quaternion.Euler(p.camGiro);
+
+            texto.Append("    \"" + p.escena + "\": {\n");
+            var lineas = new List<string>();
+            var objetos = GameObject.Find($"Objetos_M{m + 1}");
+            foreach (Transform h in objetos.transform)
+            {
+                if (h.name.Length == 0 || char.IsUpper(h.name[0])) continue;
+                var l = GRA2_Planos.Punto(cam, h.gameObject, h.name,
+                                          GRA2_Planos.NombreCerca(p.png, h.name));
+                if (l != null) lineas.Add(l);
+            }
+            // Las piezas de ventana con nombre de guion viven en el casco, no
+            // entre los objetos: hay que buscarlas aparte.
+            foreach (var id in new[] { p.ventanaDer, p.ventanaIzq })
+            {
+                if (id == null) continue;
+                var g = GameObject.Find(id);
+                if (g == null) { Debug.LogWarning("No encuentro " + id); continue; }
+                var l = GRA2_Planos.Punto(cam, g, id, GRA2_Planos.NombreCerca(p.png, id));
+                if (l != null) lineas.Add(l);
+            }
+            if (p.puertaId != null)
+            {
+                var g = GameObject.Find(p.puertaId);
+                if (g != null)
+                {
+                    var l = GRA2_Planos.Punto(cam, g, p.puertaId,
+                                              GRA2_Planos.NombreCerca(p.png, p.puertaId));
+                    if (l != null) lineas.Add(ConApertura(l, p));
+                }
+            }
+            texto.Append(string.Join(",\n", lineas));
+            texto.Append("\n    }" + (m < planes.Length - 1 ? "," : "") + "\n");
+        }
+        texto.Append("  }\n}\n");
+
+        var ruta = System.IO.Path.GetFullPath(
+            System.IO.Path.Combine(GRA2_Planos.CarpetaSalida(), "..", "..", "src", "escenas", "puntos.json"));
+        System.IO.File.WriteAllText(ruta, texto.ToString());
+        Debug.Log("Puntos de la nave en " + ruta);
+    }
+
+    // Mete el array "abre" dentro de la ficha que ya ha escrito Punto, justo
+    // antes de su llave de cierre. Es coser sobre lo cosido, si, pero la
+    // alternativa era duplicar el calculo del recuadro entero para anadir
+    // tres rutas.
+    static string ConApertura(string linea, GRA2_Planos.Plano p)
+    {
+        int cierre = linea.LastIndexOf('}');
+        if (cierre < 0) return linea;
+        var rutas = new List<string>();
+        foreach (var t in APERTURAS)
+        {
+            var png = NombreAbre(p.png, p.puertaId, t);
+            rutas.Add("\"assets/render/" + png.Substring(0, png.Length - 4) + ".webp\"");
+        }
+        return linea.Substring(0, cierre).TrimEnd()
+             + ",\n        \"abre\": [\n          " + string.Join(",\n          ", rutas)
+             + "\n        ]\n      }" + linea.Substring(cierre + 1);
+    }
+
+    [MenuItem("GRA2/Nave/4 Montar, renderizar y exportar")]
+    public static void Todo() { Montar(); Renderizar(); ExportarPuntos(); }
 }
