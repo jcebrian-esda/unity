@@ -160,7 +160,14 @@ public static class GRA2_Nave
     static void Iluminar(GRA2_Planos.Plano[] planes)
     {
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(0.225f, 0.265f, 0.335f);
+        // Un 15% por encima del valor de GRA2_Planos, y los plafones a 2.0 en
+        // vez de 1.6. Motivo: en los planos viejos entraba por el vano una luz
+        // de 20 desde el pasillo, y aqui la puerta cerrada la tapa. Antes que
+        // colar luz a traves de una puerta cerrada, se sube la del propio
+        // modulo. Medido sobre la sala comun: 31,9 -> 35,3 de media, mediana
+        // de 27 a 30, y 24 pixeles quemados de 57600, que son las propias
+        // bombillas. Subir solo los plafones a 2,2 daba 33,7 y mas quemados.
+        RenderSettings.ambientLight = new Color(0.26f, 0.305f, 0.385f);
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.Exponential;
         RenderSettings.fogDensity = 0.008f;
@@ -190,7 +197,7 @@ public static class GRA2_Nave
             }
             GRA2_Planos.Luz("Plafon_" + z, LightType.Point,
                 new Vector3(enPasillo ? CELDA : 2f, 2.86f, z), Vector3.zero,
-                new Color(0.62f, 0.78f, 0.94f), 1.6f, 5.2f, 30f, false, raiz);
+                new Color(0.62f, 0.78f, 0.94f), 2.0f, 5.2f, 30f, false, raiz);
         }
 
         // La clave de cada modulo es la que ya estaba medida sobre sus renders,
@@ -261,22 +268,22 @@ public static class GRA2_Nave
             // de muro girada -90 cierra en el borde lejano de su celda, asi que
             // puesta en z0+12 cerraba en z0+16 y dejaba el lateral izquierdo
             // abierto al vacio entre el modulo y el pasillo.
-            // Plano, no dividido: un fondo ciego se cierra con pared lisa. La
-            // pieza dividida, de canto, se lee como un panel suelto en medio
-            // del suelo en vez de como el final del modulo.
-            Poner(M_PLANO, $"MuroFondo_M{m + 1}", new Vector3(0, 0, z0 + (LARGO_MODULO - 1) * CELDA), -90, mod);
+            // La misma pieza que usa GRA2_Planos, y por el mismo motivo. Se
+            // probo con la lisa (M_PLANO) y salio peor: las paredes del kit
+            // estan abocinadas, asi que puesta de traves se inclina hacia la
+            // camara y se lee como un panel cayendose en medio de la sala.
+            Poner(M_IZQ, $"MuroFondo_M{m + 1}", new Vector3(0, 0, z0 + (LARGO_MODULO - 1) * CELDA), -90, mod);
 
             if (m < 3)
             {
                 int zp = ZPasillo(m);
                 var pas = new GameObject($"Pasillo_{m + 1}").transform;
                 pas.SetParent(raiz, false);
-                // La celda del vano: entre el final del modulo y el pasillo
-                // queda un tramo de cuatro unidades que tambien es nave.
-                Poner(SUELO, $"SueloVano_{m + 1}", new Vector3(CELDA, 0, zp - CELDA), 0, pas);
-                PonerTecho(TECHO, $"TechoVano_{m + 1}", new Vector3(CELDA, 3, zp - CELDA), pas);
-                Poner(M_IZQ, $"MuroVanoIzq_{m + 1}", new Vector3(CELDA, 0, zp - CELDA), 180, pas);
-                Poner(M_DER, $"MuroVanoDer_{m + 1}", new Vector3(CELDA, 0, zp - CELDA), 0, pas);
+                // No hay celda del vano, aunque lo parezca: una celda puesta
+                // en z cubre de z-2 a z+2, asi que el modulo acaba justo en
+                // z0+10 y el pasillo empieza ahi mismo. Se construyo una
+                // "celda del vano" de mas y su muro izquierdo se plantaba
+                // dentro de la sala, inclinado, como un panel cayendose.
                 // El marco lleva el id del guion ("puerta1"...), porque ese
                 // nombre es el identificador del punto interactuable.
                 Poner(VANO, plan.puertaId ?? $"Vano_{m + 1}", new Vector3(CELDA, 0, zp - 2), 0, pas);
@@ -287,8 +294,8 @@ public static class GRA2_Nave
             {
                 // El ultimo modulo se cierra: de aqui no se sale.
                 int zf = z0 + (LARGO_MODULO - 1) * CELDA;
-                Poner(M_PLANO, "MuroPopa_0", new Vector3(0, 0, zf), -90, mod);
-                Poner(M_PLANO, "MuroPopa_1", new Vector3(CELDA, 0, zf), -90, mod);
+                Poner(M_IZQ, "MuroPopa_0", new Vector3(0, 0, zf), -90, mod);
+                Poner(M_IZQ, "MuroPopa_1", new Vector3(CELDA, 0, zf), -90, mod);
             }
         }
 
@@ -345,7 +352,12 @@ public static class GRA2_Nave
             cam.transform.rotation = Quaternion.Euler(p.camGiro);
             GRA2_Planos.Render(p.png);
 
+            // El transito es la toma de cruzar el vano, asi que la puerta tiene
+            // que estar abierta: con ella cerrada la camara miraba un panel y
+            // los tres planos de transito salian negros (3,5 sobre 255).
+            AbrirPuerta(m + 1, 1f);
             GRA2_Planos.RenderTransito(p, cam);
+            AbrirPuerta(m + 1, 0f);
 
             var objetos = GameObject.Find($"Objetos_M{m + 1}");
             var vano = p.puertaId != null ? GameObject.Find(p.puertaId) : null;
