@@ -140,8 +140,14 @@ public static class GRA2_Nave
     }
 
     // t = 0 cerrada, t = 1 abierta del todo. Las dos hojas suben a la vez.
+    public static bool HayPuerta(int n) => GameObject.Find($"Puerta_{n}_izq") != null;
+
     public static void AbrirPuerta(int n, float t)
     {
+        // La salida del ultimo modulo es un terminal, no una puerta de hojas.
+        // Avisar de eso en cada render llenaba la consola de advertencias que
+        // no son un problema, y entonces las que si lo son no se ven.
+        if (!HayPuerta(n)) return;
         float y = PUERTA_RECORRIDO * Mathf.Clamp01(t);
         foreach (var lado in new[] { "izq", "der" })
         {
@@ -449,6 +455,12 @@ public static class GRA2_Nave
 
             var at = GameObject.Find("Atencion");
             if (at != null) Object.DestroyImmediate(at);
+
+            // Y el cruce a la sala siguiente, en una sola toma continua. Va
+            // al final, con el foco de atencion ya quitado: el cruce se ve
+            // desde el pasillo y ese foco no deberia aparecer en cuadro.
+            if (m < planes.Length - 1)
+                cuadros += RenderCruce(cam, p, m, Puestos(planes[m + 1], m + 1)[0]);
         }
         GRA2_Planos.DZ = Vector3.zero;
         var seg = (System.DateTime.UtcNow - t0).TotalSeconds;
@@ -700,7 +712,9 @@ public static class GRA2_Nave
     // temporal, y tools/encodear.sh los convierte en un clip de video y los
     // borra. El video comprime en el tiempo, que es justo lo que un travelling
     // tiene de sobra: fotogramas casi iguales.
-    public const int FPS = 30;
+    // Jorge pidio "muchos muchos muchos frames" para que el movimiento no se
+    // vea a trompicones. A 30 se notaba el escalon; a 60 ya no.
+    public const int FPS = 60;
     // De 0,9 a 1,4 segundos. Jorge: "hay que darle mas espacio, mas tiempo".
     // A 0,9 el recorrido terminaba antes de que diera tiempo a leerlo como un
     // desplazamiento; a 1,4 caben dos pasos completos y se percibe la
@@ -819,6 +833,200 @@ public static class GRA2_Nave
         return n;
     }
 
+    // --- el cruce de una sala a la siguiente ---
+    //
+    // Esto era cuatro trozos encadenados: un video corto de acercarse, tres
+    // fotogramas de la puerta abriendose (540 ms, cinco imagenes por segundo),
+    // una pantalla fija del pasillo con un boton "Entrar", y un corte seco a
+    // la sala nueva. Jorge lo describio exacto: "de repente desaparece una
+    // escena para aparecer otra". No era que faltase fluidez, es que no habia
+    // transicion ninguna: habia cuatro cortes.
+    //
+    // Ahora es un solo plano. La camara arranca justo donde termina el primer
+    // plano de la puerta, la puerta se abre delante de ella mientras empieza a
+    // andar, se cruza el pasillo y se llega al primer puesto de la sala
+    // siguiente sin un corte en medio.
+    //
+    // La curva es una Bezier con el vano como punto de control: en linea
+    // recta la camara se comia el marco al entrar de lado.
+    // Se fija la VELOCIDAD, no la duracion. Con una duracion fija cada cruce
+    // salia a un ritmo distinto, porque el puesto de llegada no esta a la
+    // misma distancia en las tres salas; y el primero salia a casi cinco
+    // metros por segundo, que no es andar, es correr.
+    public const float CRUCE_VELOCIDAD = 2.6f;      // metros por segundo
+    public static int CuadrosDe(float metros) =>
+        Mathf.Clamp(Mathf.RoundToInt(FPS * metros / CRUCE_VELOCIDAD), FPS, FPS * 12);
+
+    public static string NombreCruce(string png) =>
+        System.IO.Path.GetFileNameWithoutExtension(png) + "__cruce";
+
+    static int RenderCruce(Camera cam, GRA2_Planos.Plano p, int m, Puesto llegada)
+    {
+        if (p.puertaId == null) return 0;
+        var marco = GameObject.Find(p.puertaId);
+        if (marco == null) { Debug.LogWarning("Sin marco " + p.puertaId); return 0; }
+
+        var carpeta = System.IO.Path.Combine(CarpetaCrudos(), NombreCruce(p.png));
+        System.IO.Directory.CreateDirectory(carpeta);
+        foreach (var f in System.IO.Directory.GetFiles(carpeta, "*.png")) System.IO.File.Delete(f);
+
+        // De donde se sale: el encuadre del primer plano de la puerta, para
+        // empalmar sin salto con la imagen que el jugador tiene delante.
+        var salida = FinDeRecorrido(cam, p, m, marco, out var mirada, out _, out _);
+        var qSalida = Quaternion.LookRotation(mirada - salida, Vector3.up);
+
+        // La ruta: cruzar por el centro del vano y bajar el pasillo por su
+        // eje. En linea recta de la puerta al puesto de llegada la camara
+        // cortaba la esquina y se metia en la pared del pasillo, que mide una
+        // sola celda de ancho.
+        float zPuerta = mirada.z;
+        float zFin = ZModulo(m + 1) - CELDA * 0.5f;
+        var ruta = new[]
+        {
+            salida,
+            new Vector3(X_PASO, ALTURA_OJOS, zPuerta + CELDA * 0.25f),
+            new Vector3(X_PASO, ALTURA_OJOS, zFin),
+            llegada.pos
+        };
+        var largos = LargosDeRuta(ruta, out float largoTotal);
+        var qLlegada = Quaternion.Euler(llegada.giro);
+
+        // El pasillo con su luz propia: la del vano apunta hacia la sala, asi
+        // que cruzandolo se le ve la espalda y el fondo queda negro.
+        int zp = ZPasillo(m);
+        var foco = new GameObject("Luz_Cruce");
+        foco.transform.position = new Vector3(X_PASO, 2.75f, zp + CELDA * 0.4f);
+        foco.transform.rotation = Quaternion.Euler(70f, 0f, 0f);
+        var l = foco.AddComponent<Light>();
+        l.type = LightType.Spot; l.color = new Color(0.58f, 0.82f, 0.96f);
+        l.intensity = 7f; l.range = 9f; l.spotAngle = 80f; l.innerSpotAngle = 20f;
+        l.shadows = LightShadows.Soft;
+        var relleno = new GameObject("Relleno_Cruce");
+        relleno.transform.position = new Vector3(X_PASO, 2.4f, zp + CELDA * 1.5f);
+        var l2 = relleno.AddComponent<Light>();
+        l2.type = LightType.Point; l2.color = new Color(0.42f, 0.6f, 0.78f);
+        l2.intensity = 2.2f; l2.range = 7f;
+
+        int n = CuadrosDe(largoTotal);
+        for (int i = 0; i < n; i++)
+        {
+            float t = (i + 1) / (float)n;
+
+            // La puerta se abre al principio, mientras la camara arranca: el
+            // jugador la ve subir delante de el, no abierta de antemano.
+            AbrirPuerta(m + 1, Suave(Mathf.InverseLerp(0.04f, 0.40f, t)));
+
+            // Arranca despacio, cruza a ritmo y llega frenando. El avance va
+            // por longitud recorrida, no por tramo, o el pasillo se cruzaria
+            // al doble de velocidad que el resto.
+            float e = Suave(t);
+            var pos = EnLaRuta(ruta, largos, largoTotal, e);
+            var siguiente = EnLaRuta(ruta, largos, largoTotal, Mathf.Min(e + 0.01f, 1f));
+
+            // Se mira hacia donde se anda, y en los extremos se empalma con
+            // el encuadre de salida y con el de llegada.
+            var avance = siguiente - pos; avance.y = 0;
+            var qRuta = avance.sqrMagnitude > 1e-4f
+                ? Quaternion.LookRotation(avance.normalized, Vector3.up)
+                : qSalida;
+            Quaternion giro;
+            if (t < 0.22f) giro = Quaternion.Slerp(qSalida, qRuta, Suave(t / 0.22f));
+            else if (t > 0.72f) giro = Quaternion.Slerp(qRuta, qLlegada, Suave((t - 0.72f) / 0.28f));
+            else giro = qRuta;
+
+            // El vaiven de andar, mas marcado que en un traslado corto porque
+            // son cuatro segundos de camino.
+            float sobre = Mathf.Sin(t * Mathf.PI);
+            // Dos pasos por segundo, que es la cadencia de andar. Atado al
+            // tiempo y no al numero de cuadros: si no, un cruce largo daria
+            // los mismos pasos que uno corto, a camara lenta.
+            float fase = (n / (float)FPS) * t * Mathf.PI * 2f * 2f;
+            pos.y += Mathf.Sin(fase) * 0.035f * sobre;
+            pos += (giro * Vector3.right) * (Mathf.Sin(fase * 0.5f) * 0.022f * sobre);
+
+            cam.transform.position = pos;
+            cam.transform.rotation = giro;
+            cam.transform.Rotate(0, 0, Mathf.Sin(fase * 0.5f) * 0.55f * sobre, Space.Self);
+            GRA2_Planos.RenderA(System.IO.Path.Combine(carpeta, $"{i:D3}.png"), 1280, 720);
+        }
+
+        AbrirPuerta(m + 1, 0f);
+        Object.DestroyImmediate(foco);
+        Object.DestroyImmediate(relleno);
+        return n;
+    }
+
+    // Acelerar y frenar en vez de ir a velocidad constante, que es lo que
+    // delata una grua de estudio y no a alguien andando.
+    static float Suave(float t)
+    {
+        t = Mathf.Clamp01(t);
+        return t * t * (3f - 2f * t);
+    }
+
+    // La ruta se recorre a ritmo parejo: se miden los tramos una vez y luego
+    // se busca en que tramo cae cada fraccion del camino.
+    static float[] LargosDeRuta(Vector3[] ruta, out float total)
+    {
+        var largos = new float[ruta.Length - 1];
+        total = 0f;
+        for (int i = 0; i < largos.Length; i++)
+        {
+            largos[i] = Vector3.Distance(ruta[i], ruta[i + 1]);
+            total += largos[i];
+        }
+        return largos;
+    }
+
+    static Vector3 EnLaRuta(Vector3[] ruta, float[] largos, float total, float t)
+    {
+        float queda = Mathf.Clamp01(t) * total;
+        for (int i = 0; i < largos.Length; i++)
+        {
+            if (queda <= largos[i] || i == largos.Length - 1)
+            {
+                float u = largos[i] < 1e-4f ? 0f : Mathf.Clamp01(queda / largos[i]);
+                // Las esquinas se redondean: con lineas rectas el giro de
+                // entrar al pasillo era un tiron de un fotograma al siguiente.
+                return Redondeada(ruta, i, u);
+            }
+            queda -= largos[i];
+        }
+        return ruta[ruta.Length - 1];
+    }
+
+    // Catmull-Rom sobre los puntos de la ruta: pasa por todos ellos y llega a
+    // cada uno con la direccion que lleva al siguiente.
+    static Vector3 Redondeada(Vector3[] r, int i, float u)
+    {
+        var p0 = r[Mathf.Max(i - 1, 0)];
+        var p1 = r[i];
+        var p2 = r[Mathf.Min(i + 1, r.Length - 1)];
+        var p3 = r[Mathf.Min(i + 2, r.Length - 1)];
+        float u2 = u * u, u3 = u2 * u;
+        return 0.5f * ((2f * p1) + (-p0 + p2) * u
+             + (2f * p0 - 5f * p1 + 4f * p2 - p3) * u2
+             + (-p0 + 3f * p1 - 3f * p2 + p3) * u3);
+    }
+
+    [MenuItem("GRA2/Nave/6 Renderizar solo los cruces")]
+    public static void RenderizarCruces()
+    {
+        if (GameObject.Find("Nave") == null) Montar();
+        var planes = GRA2_Planos.Planos();
+        var cam = Camera.main;
+        int cuadros = 0;
+        var t0 = System.DateTime.UtcNow;
+        for (int m = 0; m < planes.Length - 1; m++)
+        {
+            GRA2_Planos.DZ = new Vector3(0, 0, ZModulo(m));
+            cuadros += RenderCruce(cam, planes[m], m, Puestos(planes[m + 1], m + 1)[0]);
+        }
+        GRA2_Planos.DZ = Vector3.zero;
+        var seg = (System.DateTime.UtcNow - t0).TotalSeconds;
+        Debug.Log($"Cruces renderizados: {cuadros} fotogramas en {seg / 60:0.0} minutos.");
+    }
+
     public static string NombreTraslado(string png, int de, int a) =>
         System.IO.Path.GetFileNameWithoutExtension(png) + $"__paso_p{de + 1}p{a + 1}";
 
@@ -931,7 +1139,14 @@ public static class GRA2_Nave
                 texto.Append((q > 0 ? ", " : "") + $"\"{q}-{otro}\": \"assets/video/"
                            + NombreTraslado(p.png, q, otro) + ".mp4\"");
             }
-            texto.Append("},\n      \"puestos\": [\n");
+            texto.Append("}");
+            // El cruce a la sala siguiente, cuando la hay: es de la sala, no
+            // de un puesto, porque arranca en el primer plano de la puerta y
+            // ese encuadre es el mismo se mire desde donde se mire.
+            if (m < planes.Length - 1 && p.puertaId != null)
+                texto.Append(",\n      \"cruce\": \"assets/video/"
+                           + NombreCruce(p.png) + ".mp4\"");
+            texto.Append(",\n      \"puestos\": [\n");
 
             for (int q = 0; q < puestos.Length; q++)
             {
